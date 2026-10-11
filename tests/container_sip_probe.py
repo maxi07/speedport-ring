@@ -12,6 +12,7 @@ PORT = 5060
 USER = "**71"
 AUTH_USER = "nutzer-1@speedport.ip"
 TIMEOUT = 4
+REQUESTED_EXPIRES = 3600
 
 
 def md5(value):
@@ -58,7 +59,7 @@ def register(sock, dest, local_ip, local_port, call_id, tag, cseq, auth=None):
         f"Call-ID: {call_id}",
         f"CSeq: {cseq} REGISTER",
         f"Contact: <sip:{USER}@{local_ip}:{local_port}>",
-        "Expires: 60",
+        f"Expires: {REQUESTED_EXPIRES}",
         "User-Agent: Local-SIP-Registration-Probe",
     ]
     if auth:
@@ -124,6 +125,12 @@ def main():
         tag = secrets.token_hex(6)
         first, headers = register(sock, dest, local_ip, local_port, call_id, tag, 1)
         print(f"Erste Antwort: SIP {first}")
+        if first == 423:
+            minimum = headers.get("min-expires", "")
+            if minimum.isdecimal() and 0 < int(minimum) <= 86400:
+                print(f"Geforderte Mindestdauer: {int(minimum)} Sekunden")
+            else:
+                print("Geforderte Mindestdauer: nicht auswertbar")
         if first not in (401, 407):
             print("Keine Digest-Aufforderung; kein zweiter Versuch.")
             return
@@ -136,7 +143,7 @@ def main():
         second, _ = register(sock, dest, local_ip, local_port, call_id, tag, 2, (header, auth))
         print(f"Antwort nach Digest: SIP {second}")
         if second == 200:
-            print("Registrierung angenommen; 60 Sekunden angefordert, gewährte Laufzeit unbekannt.")
+            print("Registrierung angenommen; 3600 Sekunden angefordert, gewährte Laufzeit unbekannt.")
     password = ""
 
 
