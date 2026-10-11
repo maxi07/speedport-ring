@@ -31,6 +31,10 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
+class RegistrationRejected(OSError):
+    """Authenticated REGISTER was refused; avoid repeated login attempts."""
+
+
 def _token(length: int = 16) -> str:
     return "".join(random.SystemRandom().choices(string.hexdigits.lower(), k=length))
 
@@ -103,6 +107,30 @@ def _split_digest_parameters(value: str) -> dict[str, str]:
         key, item = part.split("=", 1)
         result[key.strip().lower()] = item.strip().strip('"')
     return result
+
+
+def _challenge_diagnostics(challenge: str) -> str:
+    """Report only a strict allowlist, never realm, nonce or raw headers."""
+    values = _split_digest_parameters(challenge)
+    algorithm = values.get("algorithm", "MD5").upper()
+    qop = [item.strip().lower() for item in values.get("qop", "").split(",")]
+    return (
+        f"algorithm={algorithm if algorithm in {'MD5', 'MD5-SESS'} else 'other'}, "
+        f"qop_auth={'auth' in qop}, realm_present={bool(values.get('realm'))}, "
+        f"nonce_present={bool(values.get('nonce'))}, "
+        f"opaque_present={bool(values.get('opaque'))}"
+    )
+
+
+def _response_diagnostics(message: SIPMessage) -> str:
+    """Describe a SIP response without disclosing headers or identifiers."""
+    try:
+        minimum = int(message.header("Min-Expires"))
+    except ValueError:
+        minimum = None
+    if minimum is not None and not 0 <= minimum <= 86400:
+        minimum = None
+    return f"status={message.status}, min_expires={minimum}"
 
 
 def digest_authorization(
@@ -228,6 +256,7 @@ class SIPDoorbellClient:
         self._availability_listeners: list[Callable[[], None]] = []
         self._registered = False
         self._sequence = random.SystemRandom().randint(1, 10000)
+        self._registration_diagnostics: dict[str, Any] = {"phase": "not_started"}
 
     @property
     def registered(self) -> bool:
@@ -236,6 +265,11 @@ class SIPDoorbellClient:
     @property
     def active_call_count(self) -> int:
         return len(self._calls)
+
+    @property
+    def registration_diagnostics(self) -> dict[str, Any]:
+        """Only preselected, non-secret fields are retained."""
+        return dict(self._registration_diagnostics)
 
     async def async_start(self) -> None:
         """Bind the UDP listener and start registration."""
@@ -316,10 +350,21 @@ class SIPDoorbellClient:
                 raise
             except (TimeoutError, OSError, ValueError) as err:
                 self._set_registered(False)
+                self._registration_diagnostics["phase"] = "failed"
+                self._registration_diagnostics["failure_type"] = type(err).__name__
                 _LOGGER.warning("SIP registration failed: %s", err)
+                if isinstance(err, RegistrationRejected):
+                    _LOGGER.warning(
+                        "Registration rejected after Digest: check the IP-phone password "
+                        "stored in this HA entry against the password used by the successful "
+                        "Mac test; do not share passwords or SIP packet captures"
+                    )
+                    return
                 await asyncio.sleep(REGISTER_RETRY.total_seconds())
                 continue
             self._set_registered(True)
+            self._registration_diagnostics["phase"] = "registered"
+            self._registration_diagnostics["granted_seconds"] = granted_expires
             _LOGGER.info("SIP registration successful")
             await asyncio.sleep(granted_expires * 0.8)
 
@@ -346,16 +391,48 @@ class SIPDoorbellClient:
         call_id = f"{_token()}@{self._contact.split(':', 1)[0]}"
         from_tag = _token(12)
         sequence = self._next_sequence()
+        self._registration_diagnostics = {
+            "phase": "initial",
+            "requested_seconds": int(REGISTER_EXPIRES.total_seconds()),
+            "local_port": self.entry.data[CONF_LISTEN_PORT],
+            "source_is_docker_bridge": self._contact.split(":", 1)[0].startswith("172.17."),
+            "sip_user_qualified": "@" in username,
+            "auth_user_present": bool(auth_username),
+        }
+        _LOGGER.info(
+            "SIP registration attempt: expires=%s, local_port=%s, "
+            "sip_user_qualified=%s, auth_user_present=%s, source_is_docker_bridge=%s",
+            int(REGISTER_EXPIRES.total_seconds()),
+            self.entry.data[CONF_LISTEN_PORT],
+            "@" in username,
+            bool(auth_username),
+            self._contact.split(":", 1)[0].startswith("172.17."),
+        )
         response = await self._send_register(
             sequence, username, uri, call_id, from_tag, None
         )
+        self._registration_diagnostics["initial_status"] = response.status
+        _LOGGER.info("SIP initial response: %s", _response_diagnostics(response))
         if 200 <= response.status < 300:
-            return self._granted_expires(response)
+            granted = self._granted_expires(response)
+            _LOGGER.info("SIP granted registration duration: %s seconds", granted)
+            return granted
         if response.status not in {401, 407}:
             raise OSError(f"registrar returned SIP {response.status}")
         proxy_auth = response.status == 407
         challenge = response.header(
             "Proxy-Authenticate" if proxy_auth else "WWW-Authenticate"
+        )
+        challenge_info = _challenge_diagnostics(challenge)
+        self._registration_diagnostics["phase"] = "challenged"
+        self._registration_diagnostics["challenge_type"] = (
+            "proxy" if proxy_auth else "registrar"
+        )
+        self._registration_diagnostics["challenge"] = challenge_info
+        _LOGGER.info(
+            "SIP challenge: type=%s, %s",
+            "proxy" if proxy_auth else "registrar",
+            challenge_info,
         )
         authorization = digest_authorization(
             challenge, auth_username, password, "REGISTER", uri
@@ -371,9 +448,15 @@ class SIPDoorbellClient:
                 authorization,
             ),
         )
+        self._registration_diagnostics["authenticated_status"] = response.status
+        _LOGGER.info("SIP authenticated response: %s", _response_diagnostics(response))
         if not 200 <= response.status < 300:
+            if response.status == 403:
+                raise RegistrationRejected("authenticated registration returned SIP 403")
             raise OSError(f"authenticated registration returned SIP {response.status}")
-        return self._granted_expires(response)
+        granted = self._granted_expires(response)
+        _LOGGER.info("SIP granted registration duration: %s seconds", granted)
+        return granted
 
     def _next_sequence(self) -> int:
         self._sequence += 1
@@ -449,6 +532,13 @@ class SIPDoorbellClient:
             return
         if not message.method or not self._registrar:
             return
+        if message.method in {"INVITE", "CANCEL", "BYE", "OPTIONS"}:
+            _LOGGER.info(
+                "SIP incoming request: method=%s, from_registrar=%s, registered=%s",
+                message.method,
+                remote[0] == self._registrar[0],
+                self._registered,
+            )
         if remote[0] != self._registrar[0]:
             _LOGGER.warning("Ignoring SIP request from unexpected host %s", remote[0])
             return
