@@ -32,7 +32,7 @@ spec.loader.exec_module(sip)
 class SpeedportTests(unittest.IsolatedAsyncioTestCase):
     def make_client(self):
         client = sip.SIPDoorbellClient.__new__(sip.SIPDoorbellClient)
-        client.entry = types.SimpleNamespace(data={"username": "**71", "auth_username": "nutzer-1@speedport.ip", "password": "test-secret", "registrar": "speedport.ip", "registrar_port": 5060})
+        client.entry = types.SimpleNamespace(data={"username": "**71", "auth_username": "nutzer-1@speedport.ip", "password": "test-secret", "registrar": "speedport.ip", "registrar_port": 5060, "listen_port": 5062})
         client._contact = "192.0.2.44:5062"
         client._sequence = 0
         return client
@@ -61,6 +61,34 @@ class SpeedportTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Authorization:", packets[0])
         self.assertIn("Authorization: Digest ", packets[1])
         self.assertEqual(sip.SIPDoorbellClient._granted_expires(sip.SIPMessage(status=200, headers={"Contact": ["<sip:x@y>;expires=1200"]})), 1200)
+
+    async def test_403_diagnostics_redact_secrets_and_stop_retries(self):
+        client = self.make_client()
+        client._registered = False
+        client._set_registered = lambda value: None
+        client._send_and_wait = AsyncMock(side_effect=[
+            sip.SIPMessage(status=401, headers={"Www-Authenticate": [
+                'Digest realm="secret-realm", nonce="secret-nonce", algorithm=MD5, qop="auth"'
+            ]}),
+            sip.SIPMessage(status=403),
+        ])
+        await client._registration_loop()
+        self.assertEqual(client._send_and_wait.call_count, 2)
+        diagnostics = str(client.registration_diagnostics)
+        self.assertIn("'authenticated_status': 403", diagnostics)
+        self.assertIn("'failure_type': 'RegistrationRejected'", diagnostics)
+        for secret in ("test-secret", "secret-realm", "secret-nonce", "response="):
+            self.assertNotIn(secret, diagnostics)
+
+    def test_challenge_diagnostics_redacts_unrecognized_values(self):
+        result = sip._challenge_diagnostics(
+            'Digest realm="private", nonce="sensitive", algorithm=SECRET, qop="auth,auth-int"'
+        )
+        self.assertIn("algorithm=other", result)
+        self.assertIn("qop_auth=True", result)
+        self.assertNotIn("private", result)
+        self.assertNotIn("sensitive", result)
+        self.assertNotIn("SECRET", result)
 
     async def test_invite_rings_once_without_answering(self):
         client = self.make_client()
