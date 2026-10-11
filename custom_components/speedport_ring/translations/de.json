@@ -3,8 +3,10 @@
     "step": {
       "user": {
         "title": "Speedport-SIP-Zugang",
-        "description": "Ein eigenes IP-Telefon-Konto im Speedport verwenden. Bei Docker-Bridge-Netzwerk sind eingehende Anrufe möglicherweise nicht erreichbar; Host-Netzwerk bevorzugen.",
+        "description": "Bei Bridge-Netzwerk den Relaismodus mit getrenntem SIP-Container nutzen. Im Relaismodus nur Name und Relais-Token ausfüllen; SIP-Zugang ausschließlich im Sidecar hinterlegen.",
         "data": {
+          "mode": "Betriebsart (direct oder relay)",
+          "relay_token": "Relais-Token (mindestens 32 Zeichen)",
           "device_name": "Name in Home Assistant",
           "registrar": "Registrar (z. B. speedport.ip)",
           "registrar_port": "Registrar-Port",
@@ -15,7 +17,7 @@
         }
       }
     },
-    "error": {"cannot_resolve": "Registrar kann nicht aufgelöst werden", "listen_port_in_use": "Der lokale UDP-Port wird bereits von diesem Integrations-Typ verwendet"},
+    "error": {"cannot_resolve": "Registrar kann nicht aufgelöst werden", "listen_port_in_use": "Der lokale UDP-Port wird bereits von diesem Integrations-Typ verwendet", "token_too_short": "Relais-Token muss mindestens 32 Zeichen haben", "entry_exists": "Vorhandenen Eintrag zuerst deaktivieren und entfernen", "direct_exists": "Relaismodus und Direktmodus nicht parallel betreiben", "invalid_mode": "Ungültige Betriebsart", "missing_sip_fields": "SIP-Kennung, Authentifizierungsname und Passwort sind erforderlich"},
     "abort": {"already_configured": "Dieses SIP-Konto ist bereits eingerichtet"}
   },
   "entity": {"event": {"speedport_ring": {"name": "Anruf", "state_attributes": {"event_type": {"state": {"ring": "Klingeln"}}}}}}

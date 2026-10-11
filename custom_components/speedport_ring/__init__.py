@@ -3,12 +3,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .const import DOMAIN, PLATFORMS
+from .const import CONF_MODE, DOMAIN, MODE_RELAY, PLATFORMS
+from .relay import RelayClient
 from .sip import SIPDoorbellClient
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    client = SIPDoorbellClient(hass, entry)
+    client = RelayClient(hass, entry) if entry.data.get(CONF_MODE) == MODE_RELAY else SIPDoorbellClient(hass, entry)
     try:
         await client.async_start()
     except OSError as err:

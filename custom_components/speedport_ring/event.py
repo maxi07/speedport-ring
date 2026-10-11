@@ -9,7 +9,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import CONF_DEVICE_NAME, DOMAIN, event_unique_id
-from .sip import SIPDoorbellClient
 
 
 async def async_setup_entry(
@@ -27,7 +26,7 @@ class SpeedportRingEvent(EventEntity):
     _attr_name = "Anruf"
     _attr_suggested_object_id = "speedport_ring"
 
-    def __init__(self, entry: ConfigEntry, client: SIPDoorbellClient) -> None:
+    def __init__(self, entry: ConfigEntry, client: Any) -> None:
         self._client = client
         self._attr_unique_id = event_unique_id(entry.entry_id)
         self._attr_device_info = {

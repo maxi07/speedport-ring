@@ -1,0 +1,16 @@
+# Copy ONLY the service body below into the EXISTING compose services block
+# in ~/berghof-homeassistant/docker-compose.yml; never run this example as a file.
+# Relative paths below are evaluated from ~/berghof-homeassistant.
+services:
+  speedport-ring-sip:
+    build:
+      context: ../scratch/speedport-ring
+      dockerfile: sidecar/Dockerfile
+    image: speedport-ring-sip:local
+    container_name: speedport-ring-sip
+    network_mode: host
+    restart: "no" # change to unless-stopped only after successful live verification
+    volumes:
+      - ./speedport_ring_secrets/sip.json:/run/secrets/speedport_ring.json:ro
+      - ./speedport_ring_secrets/token:/run/secrets/speedport_ring_token:ro
+    # No published ports. Only SIP UDP listener on the host.
