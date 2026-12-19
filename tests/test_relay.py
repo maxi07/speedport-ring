@@ -8,7 +8,10 @@ import importlib.util
 import json
 import pathlib
 import socket
+import ssl
+import subprocess
 import sys
+import tempfile
 import time
 import types
 import unittest
@@ -297,11 +300,38 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             while not predicate():
                 await asyncio.sleep(0.01)
 
+    async def test_sidecar_does_not_forward_token_on_redirect(self):
+        forwarded = []
+        app = web.Application()
+
+        async def redirect(request):
+            return web.Response(status=307, headers={"Location": "/other"})
+
+        async def other(request):
+            forwarded.append(await request.json())
+            return web.Response(status=204)
+
+        app.router.add_post("/api/webhook/speedport_ring", redirect)
+        app.router.add_post("/other", other)
+        server = TestServer(app, host="127.0.0.1")
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        with self.assertRaises(sidecar.urllib.error.HTTPError) as error:
+            await asyncio.to_thread(
+                sidecar.send_event,
+                str(server.make_url("/api/webhook/speedport_ring")),
+                {"token": TOKEN},
+            )
+        self.assertEqual(error.exception.code, 307)
+        self.assertEqual(forwarded, [])
+
     def test_sidecar_requires_valid_local_target_and_secret_files(self):
         for url in (
             "http://example.com/api/webhook/speedport_ring",
+            "https://example.com/api/webhook/speedport_ring",
             "http://127.0.0.1:8123/other",
             "http://user@127.0.0.1:8123/api/webhook/speedport_ring",
+            "http://127.0.0.1:0/api/webhook/speedport_ring",
         ):
             with self.assertRaises(ValueError):
                 sidecar.send_event(url, {})
@@ -310,6 +340,98 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             self.assertRaises(TypeError),
         ):
             sidecar.read_configuration()
+
+
+class TLSRelayTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = pathlib.Path(self.directory.name)
+        self.certificate = root / "certificate.pem"
+        key = root / "key.pem"
+        await asyncio.to_thread(
+            subprocess.run,
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-keyout",
+                str(key),
+                "-out",
+                str(self.certificate),
+                "-days",
+                "1",
+                "-subj",
+                "/CN=ha.test",
+                "-addext",
+                "subjectAltName=DNS:ha.test",
+                "-addext",
+                "basicConstraints=critical,CA:TRUE",
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(self.certificate, key)
+        self.requests = []
+        app = web.Application()
+
+        async def receive(request):
+            self.requests.append(await request.json())
+            return web.Response(
+                status=204 if self.requests[-1].get("token") == TOKEN else 403
+            )
+
+        app.router.add_post("/api/webhook/speedport_ring", receive)
+        self.server = TestServer(app, host="127.0.0.1")
+        await self.server.start_server(ssl=context)
+        self.addAsyncCleanup(self.server.close)
+        self.url = str(self.server.make_url("/api/webhook/speedport_ring"))
+        self.environment = {
+            "SPEEDPORT_HA_URL": self.url,
+            "SPEEDPORT_HA_CA_FILE": str(self.certificate),
+            "SPEEDPORT_HA_TLS_SERVER_NAME": "ha.test",
+        }
+
+    async def test_https_verifies_trust_and_dns_name_without_remote_dns(self):
+        with (
+            patch.dict(sidecar.os.environ, self.environment),
+            patch.object(socket, "getaddrinfo", wraps=socket.getaddrinfo) as lookup,
+        ):
+            await asyncio.to_thread(sidecar.send_event, self.url, {"token": TOKEN})
+            await asyncio.to_thread(sidecar.check_ha_connection)
+        self.assertEqual(self.requests, [{"token": TOKEN}, {}])
+        self.assertTrue(lookup.call_args_list)
+        self.assertTrue(
+            all(call.args[0] == "127.0.0.1" for call in lookup.call_args_list)
+        )
+
+    async def test_bad_trust_or_hostname_sends_no_token(self):
+        for name in ("127.0.0.1", "wrong.test"):
+            with (
+                self.subTest(name=name),
+                patch.dict(
+                    sidecar.os.environ,
+                    {**self.environment, "SPEEDPORT_HA_TLS_SERVER_NAME": name},
+                ),
+                self.assertRaises(ssl.SSLCertVerificationError),
+            ):
+                await asyncio.to_thread(sidecar.send_event, self.url, {"token": TOKEN})
+        with (
+            patch.dict(sidecar.os.environ, self.environment),
+            patch.object(
+                sidecar.ssl,
+                "create_default_context",
+                side_effect=lambda **kwargs: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
+            ),
+            self.assertRaises(ssl.SSLCertVerificationError),
+        ):
+            await asyncio.to_thread(sidecar.send_event, self.url, {"token": TOKEN})
+        self.assertEqual(self.requests, [])
 
 
 if __name__ == "__main__":

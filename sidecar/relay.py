@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import logging
 import os
+import re
 import secrets
 import signal
+import ssl
 import sys
 import time
 import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -40,17 +42,28 @@ def read_configuration() -> tuple[dict[str, Any], str]:
     return config, token
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise urllib.error.HTTPError(
-            req.full_url, code, "redirect refused", headers, fp
+class _LoopbackHTTPSConnection(http.client.HTTPSConnection):
+    """Connect locally while verifying the certificate's configured DNS name."""
+
+    def __init__(self, port: int, context: ssl.SSLContext, server_name: str) -> None:
+        super().__init__("127.0.0.1", port, timeout=4, context=context)
+        self._tls_context = context
+        self._tls_server_name = server_name
+
+    def connect(self) -> None:
+        http.client.HTTPConnection.connect(self)
+        if self.sock is None:
+            raise OSError("HA TLS socket is not ready")
+        self.sock = self._tls_context.wrap_socket(
+            self.sock, server_hostname=self._tls_server_name
         )
 
 
-def send_event(url: str, payload: dict[str, Any]) -> None:
+def create_ha_connection(url: str) -> http.client.HTTPConnection:
+    """Ignore proxies and keep HTTP and HTTPS connections on loopback."""
     parsed = urllib.parse.urlsplit(url)
     if (
-        parsed.scheme != "http"
+        parsed.scheme not in {"http", "https"}
         or parsed.hostname != "127.0.0.1"
         or parsed.path != "/api/webhook/speedport_ring"
         or parsed.username is not None
@@ -59,16 +72,57 @@ def send_event(url: str, payload: dict[str, Any]) -> None:
         or parsed.fragment
     ):
         raise ValueError("HA relay target must be the local Speedport webhook")
-    request = urllib.request.Request(
-        url,
-        json.dumps(payload, allow_nan=False).encode(),
-        {"Content-Type": "application/json"},
-        method="POST",
-    )
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
-    with opener.open(request, timeout=4) as result:
-        if result.status != 204:
-            raise OSError("HA webhook did not acknowledge the snapshot")
+    port = parsed.port
+    if port is None:
+        port = 443 if parsed.scheme == "https" else 80
+    if not 1 <= port <= 65535:
+        raise ValueError("invalid HA relay port")
+    if parsed.scheme == "http":
+        return http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+    server_name = os.environ.get("SPEEDPORT_HA_TLS_SERVER_NAME", "127.0.0.1")
+    if len(server_name) > 253 or not re.fullmatch(r"[A-Za-z0-9.-]+", server_name):
+        raise ValueError("invalid HA TLS server name")
+    ca_file = os.environ.get("SPEEDPORT_HA_CA_FILE")
+    if ca_file == "":
+        raise ValueError("HA CA file must not be empty")
+    context = ssl.create_default_context(cafile=ca_file)
+    return _LoopbackHTTPSConnection(port, context, server_name)
+
+
+def send_event(url: str, payload: dict[str, Any]) -> None:
+    connection = create_ha_connection(url)
+    try:
+        connection.request(
+            "POST",
+            "/api/webhook/speedport_ring",
+            json.dumps(payload, allow_nan=False).encode(),
+            {"Content-Type": "application/json"},
+        )
+        response = connection.getresponse()
+        try:
+            if response.status != 204:
+                raise urllib.error.HTTPError(
+                    url,
+                    response.status,
+                    "HA webhook rejected snapshot",
+                    response.headers,
+                    None,
+                )
+        finally:
+            response.close()
+    finally:
+        connection.close()
+
+
+def check_ha_connection() -> None:
+    """Verify transport and the webhook with an intentionally unauthenticated POST."""
+    try:
+        send_event(os.environ.get("SPEEDPORT_HA_URL", DEFAULT_HA_URL), {})
+    except urllib.error.HTTPError as err:
+        if err.code == 403:
+            return
+        raise
+    raise OSError("HA webhook unexpectedly accepted a request without a token")
 
 
 class SidecarRelay:
@@ -111,7 +165,7 @@ class SidecarRelay:
                 for attempt in range(3):
                     try:
                         await asyncio.to_thread(send_event, self.url, payload)
-                    except (OSError, ValueError) as err:
+                    except (OSError, ValueError, http.client.HTTPException) as err:
                         status = (
                             err.code
                             if isinstance(err, urllib.error.HTTPError)
@@ -143,6 +197,8 @@ async def main() -> None:
     relay = SidecarRelay(
         client, token, os.environ.get("SPEEDPORT_HA_URL", DEFAULT_HA_URL)
     )
+    # Validate TLS settings locally; HA may still be starting or temporarily offline.
+    create_ha_connection(relay.url).close()
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -164,7 +220,7 @@ async def main() -> None:
         await client.async_stop()
         try:
             await asyncio.to_thread(send_event, relay.url, relay.snapshot())
-        except (OSError, ValueError) as err:
+        except (OSError, ValueError, http.client.HTTPException) as err:
             _LOGGER.warning("Final HA state delivery failed: %s", type(err).__name__)
 
 

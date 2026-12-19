@@ -15,6 +15,13 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    # For HA with HTTPS, set the certificate's DNS name for TLS verification:
+    # environment:
+    #   SPEEDPORT_HA_URL: https://127.0.0.1:8123/api/webhook/speedport_ring
+    #   SPEEDPORT_HA_TLS_SERVER_NAME: homeassistant.example.local
+    #   SPEEDPORT_HA_CA_FILE: /run/certs/ha-ca.pem # Only for a private/self-signed CA.
     volumes:
       - ./speedport_ring_secrets/sip.json:/run/secrets/speedport_ring.json:ro
       - ./speedport_ring_secrets/token:/run/secrets/speedport_ring_token:ro
+      # For a private/self-signed CA, mount only the PUBLIC CA/certificate:
+      # - ./ssl/ha-ca.pem:/run/certs/ha-ca.pem:ro

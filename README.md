@@ -12,8 +12,8 @@ Der Client antwortet mit `100 Trying` und `180 Ringing`, **nimmt keinen Anruf an
 ```text
 Speedport -- SIP/UDP im LAN --> speedport-ring-sip (Host-Netz)
                                      |
-                      token-geschützter HTTP-Webhook
-                      http://127.0.0.1:8123/api/webhook/speedport_ring
+                      token-geschützter HTTP(S)-Webhook
+                      127.0.0.1:8123/api/webhook/speedport_ring
                                      |
                     Home Assistant (bestehendes Bridge-Netz)
 ```
@@ -85,6 +85,8 @@ Die Entitäten sind zunächst nicht verfügbar, bis der Sidecar erfolgreich am S
 
 Deine vorhandene Service-Definition mit `sidecar/Dockerfile`, Host-Netz und den beiden Secret-Mounts passt. `sidecar/compose.example.yaml` zeigt zusätzliche optionale Härtung und `stop_grace_period: 30s`; **nicht als separate Compose-Datei starten**, sondern bei Bedarf nur diesen Dienst im bestehenden Compose anpassen. Die Dienste `homeassistant` und `go2rtc` unverändert lassen.
 
+**Wenn HA bereits HTTPS nutzt, zuerst die HTTPS-Einstellungen unten setzen.** HTTP an einem HTTPS-Port liefert oft `curl: (52) Empty reply from server` und Status `000`. Ein HTTPS-Webhook mit `403` bei leerem JSON beweist dagegen, dass der Handler erreichbar ist und fehlende Tokens ablehnt. Nicht die produktive HA-Konfiguration auf HTTP umstellen.
+
 ```sh
 cd ~/berghof-homeassistant
 docker compose config --quiet
@@ -96,6 +98,55 @@ docker compose logs --tail=80 speedport-ring-sip
 Erwartet: `SIP registration successful`. Danach muss **Klingelt = off** erscheinen. Bei einem echten eingehenden Anruf: `Ring forwarded; HA status=204`, Ereignistyp `ring` und **Klingelt = on**. Auflegen bzw. an einem anderen Telefon annehmen: **Klingelt = off**. Der Sidecar selbst darf den Anruf nicht annehmen.
 
 `restart: "no"` während der Erstprüfung beibehalten. Nach erfolgreichem echten Klingeltest nur beim Sidecar auf `restart: unless-stopped` umstellen, damit er nach einem Pi-Neustart automatisch wiederkommt.
+
+### Bestehendes Home Assistant mit HTTPS
+
+Der HTTP-Standard bleibt für bestehende HTTP-Installationen erhalten. Für HTTPS ausschließlich beim **Sidecar** ergänzen:
+
+```yaml
+environment:
+  SPEEDPORT_HA_URL: https://127.0.0.1:8123/api/webhook/speedport_ring
+  SPEEDPORT_HA_TLS_SERVER_NAME: homeassistant.example.local
+```
+
+`SPEEDPORT_HA_TLS_SERVER_NAME` muss ein tatsächlich gültiger DNS-Name aus dem Zertifikat sein, beispielsweise der Name, mit dem du HA im Browser öffnest. Bei einem Wildcard-Zertifikat einen passenden konkreten Namen verwenden, nicht `*.example.local`. Wenn das Zertifikat `127.0.0.1` als IP-SAN enthält, kann die Variable entfallen.
+
+Die Verbindung geht weiterhin **ausschließlich an `127.0.0.1`**. Der Name wird nur für TLS/SNI und die Zertifikatsprüfung verwendet, nicht über DNS aufgelöst. Zertifikatskette, Gültigkeit und Name werden geprüft; es gibt keinen unsicheren `verify=false`-Modus, keinen Proxy und keine Weiterleitung des Tokens bei HTTP-Redirects.
+
+Bei einer privaten CA oder einem selbstsignierten Zertifikat zusätzlich ein **vertrauenswürdiges öffentliches** CA-Zertifikat bzw. selbstsigniertes Serverzertifikat bereitstellen. Aus einer vorhandenen vertrauenswürdigen Datei lässt sich nur der öffentliche Zertifikatsteil extrahieren:
+
+```sh
+cd ~/berghof-homeassistant
+sudo install -d -m 755 speedport_ring_certs
+# Den Beispielpfad durch die passende vorhandene CA-/Zertifikatsdatei ersetzen:
+sudo openssl x509 -in ./ssl/ha-ca.pem -out speedport_ring_certs/ha-ca.pem
+sudo chmod 644 speedport_ring_certs/ha-ca.pem
+```
+
+Nicht blind irgendein vom Netzwerk heruntergeladenes Zertifikat als vertrauenswürdig übernehmen. **Keine privaten Schlüssel** in den Sidecar mounten. Im Sidecar-Service dann ergänzen:
+
+```yaml
+environment:
+  SPEEDPORT_HA_URL: https://127.0.0.1:8123/api/webhook/speedport_ring
+  SPEEDPORT_HA_TLS_SERVER_NAME: homeassistant.example.local
+  SPEEDPORT_HA_CA_FILE: /run/certs/ha-ca.pem
+volumes:
+  # Die beiden vorhandenen Secret-Mounts beibehalten, zusätzlich:
+  - ./speedport_ring_certs/ha-ca.pem:/run/certs/ha-ca.pem:ro
+```
+
+Bei einem Zertifikat einer bereits systemweit vertrauten öffentlichen CA die zusätzliche CA-Datei und den Mount weglassen. Die Variable ersetzt den Standard-Truststore durch die angegebene Datei. Nach Zertifikatswechseln eine kopierte Datei entsprechend aktualisieren und den Sidecar neu erstellen.
+
+Nach dem Image-Build HTTPS und den Handler **ohne Token und ohne SIP-Anmeldung** prüfen:
+
+```sh
+docker compose run --rm --no-deps --entrypoint python3 speedport-ring-sip \
+  -c 'import relay; relay.check_ha_connection(); print("HA-Verbindung und Webhook geprueft")'
+```
+
+Erwartet: `HA-Verbindung und Webhook geprueft`. `SSLCertVerificationError` bedeutet, dass Name, Gültigkeit oder Vertrauenskette nicht passen; nicht mit abgeschalteter Prüfung umgehen. Ein `HTTPError` mit anderem Code als `403` bedeutet, dass der erwartete Handler nicht erreicht wurde.
+
+Die HTTPS-Ergänzung betrifft nur den Sidecar. Eine bereits installierte HA-Integration **0.3.0** kann dafür unverändert bleiben; kein HA-Neustart nötig.
 
 ## 5. Beispiel: Lampe solange es klingelt blinken lassen
 
@@ -146,7 +197,8 @@ Für einen einmaligen Auslöser pro Anruf stattdessen die `event`-Entität verwe
 - **`401 → 200`**: normale Digest-Anmeldung. **`403` bzw. erneute `401`/`407` nach Digest**: weitere Anmeldeversuche stoppen bis zum Neustart. IP-Telefon-Konto, Passwort und parallel laufende Clients lokal prüfen; nicht durch automatisches Neustarten kaschieren.
 - **Timeout**: Routeradresse, DNS und LAN-Zugriff prüfen. Der Client sendet SIP-UDP-Pakete mit begrenzten Wiederholungen und erneuert die Anmeldung vor der gewährten Ablaufzeit.
 - **Anmeldung erfolgreich, kein Klingeln**: eingehende Rufnummernzuordnung am Speedport und freien/erreichbaren lokalen SIP-Port prüfen.
-- **HA-Relay `404`/nicht erreichbar**: Integration geladen? Bestehende `8123:8123`-Zuordnung erreichbar? Der Sidecar verwendet HTTP auf Loopback; keine öffentliche URL.
+- **HA-Relay `404`/nicht erreichbar**: Integration geladen? Bestehende `8123:8123`-Zuordnung erreichbar? HTTP oder HTTPS muss zum bestehenden HA passen; beide verwenden ausschließlich Loopback.
+- **`SSLCertVerificationError`**: TLS-Servername, Zertifikatsgültigkeit und CA-Datei prüfen. Der Webhook-Token wird bei fehlgeschlagener TLS-Prüfung nicht gesendet.
 - **HA-Relay `403`**: Token auf dem Pi und im HA-Eintrag müssen identisch sein. Zum Ändern des Tokens den Relay-Eintrag entfernen und neu anlegen.
 - **Sidecar endet sofort**: Secret-Dateien, JSON und UID-Dateirechte prüfen. Eine lokale Prüfung ohne SIP-Anmeldung ist möglich: `docker compose run --rm --no-deps --entrypoint python3 speedport-ring-sip -c 'import relay; relay.read_configuration(); print("Konfiguration lesbar und gueltig")'`.
 
@@ -169,7 +221,7 @@ python -m unittest discover -s tests -p 'ha_smoke.py'
 docker build -f sidecar/Dockerfile -t speedport-ring-sip:local .
 ```
 
-Die Tests prüfen Digest, SIP-Paketwiederholungen, echte lokale UDP→HTTP-Zustellung, Anrufende, Duplikate, Tokenprüfung, Heartbeat-Ausfall sowie HA-Einrichtung/Entitäten/Entladen. Sie ersetzen **keinen echten Anruf am Speedport oder ein Deployment auf dem Pi**. Das neue IP-Telefon muss dort zuerst angelegt werden. `tests/container_sip_probe.py` ist der ältere einmalige Registrierungsprobe-Code; nicht parallel zum Sidecar verwenden und nicht mit einem Klingeltest verwechseln.
+Die Tests benötigen zusätzlich `openssl` und erzeugen temporäre Testzertifikate, keine eingecheckten privaten Schlüssel. Sie prüfen Digest, SIP-Paketwiederholungen, echte lokale UDP→HTTP-Zustellung, HTTPS mit gültigem und ungültigem Zertifikat/Namen, Anrufende, Duplikate, Tokenprüfung, Heartbeat-Ausfall sowie HA-Einrichtung/Entitäten/Entladen. Sie ersetzen **keinen echten Anruf am Speedport oder ein Deployment auf dem Pi**. Das neue IP-Telefon muss dort zuerst angelegt werden. `tests/container_sip_probe.py` ist der ältere einmalige Registrierungsprobe-Code; nicht parallel zum Sidecar verwenden und nicht mit einem Klingeltest verwechseln.
 
 Der Pi und Speedport können in einem anderen Netz als der Entwicklungsrechner stehen. Entwicklung und lokale Simulation benötigen keinen Zugriff auf dieses Zielnetz; Installation, Anmeldung und echter Anruf erfolgen später dort.
 
