@@ -1,23 +1,176 @@
-# Speedport Anrufereignisse für Home Assistant (Teststand)
+# Speedport Anrufereignisse für Home Assistant
 
-Eigene Home-Assistant-Integration mit Formular, UDP-SIP-Registrierung am Speedport und `event`-Entität für eingehende `INVITE`-Klingelsignale. Grundlage ist der SIP-Client von CReimer/sip-doorbell (siehe LICENSE). Der erfolgreiche Mac-Test mit `Expires: 3600`, MD5/qop=auth und separatem Authentifizierungsnamen ist in der Registrierungsanfrage berücksichtigt. **Auf kiosk wurde ein `401` gefolgt von `403` beobachtet; noch keine erfolgreiche Registrierung und kein bestätigter Klingeltest.**
+Ein zusätzliches IP-Telefon am Speedport meldet eingehende Anrufe an Home Assistant:
 
-## Installation
+- **Anruf** (`event`): ein Ereignis vom Typ `ring` pro eingehendem Anruf.
+- **Klingelt** (`binary_sensor`): `on` während mindestens ein Anruf klingelt, anschließend `off`. Bei fehlender SIP-Anmeldung oder ausgefallenem Sidecar ist die Entität `unavailable`, nicht irreführend `off`.
 
-1. Den bestehenden `sip_doorbell`-Eintrag in HA **deaktiviert lassen**. Keinen zweiten Client parallel mit demselben IP-Telefon anmelden. Die Mac-Registrierung vom 11.10.2026 14:06 UTC forderte 3600 s an; mindestens bis zum Ablauf bzw. bis zur expliziten Abmeldung warten. Der Registrar kann eine abweichende Gültigkeit gewähren.
-2. Nur `custom_components/speedport_ring` in `<HA-Konfigurationsverzeichnis>/custom_components/speedport_ring` kopieren. Nicht `sip_doorbell` überschreiben. HA neu starten.
-3. Einstellungen → Geräte & Dienste → Integration hinzufügen → **Speedport Anrufereignisse**. Formular: Registrar `speedport.ip`, Port `5060`, SIP-Kennung `**71`, Authentifizierungsname `nutzer-1@speedport.ip`, Passwort des **IP-Telefons** (nicht Router-Passwort), lokaler UDP-Port `5062` (nur wenn frei). Kein `sip:` vor die Kennung setzen.
-4. In HA-Protokollen `SIP registration successful` abwarten. Erst dann einen **echten eingehenden Anruf** an eine diesem IP-Telefon zugewiesene Rufnummer tätigen. Es sollte eine `event`-Entität mit Ereignistyp `ring` auslösen. Rufnummernzuordnung am Speedport ist Voraussetzung; ein Test der Registrierung allein beweist keinen eingehenden Anruf.
-5. In Automationen den Auslöser **Entität → Ereignis** für diese Entität und `ring` wählen. Die Entität ist nur bei erfolgreicher Registrierung verfügbar. Für Blink-Licht eine feste Anzahl Wiederholungen und abschließendes Einschalten nutzen; keine unendliche Schleife.
+Der Client antwortet mit `100 Trying` und `180 Ringing`, **nimmt keinen Anruf an** und benötigt weder Audio noch RTP. `CANCEL` (auch beim Annehmen an einem anderen Telefon), `BYE` und ein Sicherheits-Timeout von zwei Minuten beenden den Klingelstatus. Wiederholte SIP-Pakete lösen keinen zweiten Klingelauslöser aus.
 
-Home Assistant im Docker-Bridge-Netz bewirbt im SIP-Contact ggf. `172.17.*`; eingehende Router-Anrufe werden dann nicht zuverlässig zugestellt. Host-Netz oder eine anderweitig geprüfte erreichbare SIP-Adresse ist für den Anruf-Livetest nötig. Änderungen am HA-Netzwerk nur nach Prüfung anderer Dienste/Ports, keine Router-Portfreigabe. Der Client signalisiert `100 Trying` und `180 Ringing`, nimmt keinen Audioanruf an. Call-Attribute können Rufnummern enthalten und sollten nicht in öffentliche Protokolle kopiert werden.
+## Docker-Aufbau für den Raspberry Pi
 
-## Diagnose bei `403`
+```text
+Speedport -- SIP/UDP im LAN --> speedport-ring-sip (Host-Netz)
+                                     |
+                      token-geschützter HTTP-Webhook
+                      http://127.0.0.1:8123/api/webhook/speedport_ring
+                                     |
+                    Home Assistant (bestehendes Bridge-Netz)
+```
 
-Version 0.1.1 protokolliert bei **INFO** nur Registrierungsdauer, lokalen Port, boolesche Eigenschaften der SIP-Kennung und Kontaktadresse, SIP-Statuscodes sowie Digest-Verfahren (`MD5`, `qop=auth`, bloße Anwesenheit von Realm/Nonce/Opaque). **Nicht** protokolliert werden Passwort, Authentifizierungsname, Digest-Antwort, Realm/Nonce-Wert, Kennung, vollständige SIP-Kopfzeilen, Rufnummern oder Pakete. Home Assistant → Geräte & Dienste → Speedport Anrufereignisse → Diagnose herunterladen liefert nur die erlaubten Felder und den Registrierungszustand. Ein `403` nach Digest stoppt weitere Registrierungsversuche, bis der Eintrag neu geladen wird; so wird das Konto nicht alle 30 Sekunden erneut abgewiesen.
+**Die bestehende Home-Assistant-Konfiguration bleibt unverändert:** kein Wechsel von `network_mode`, kein neues HA-Image, keine Änderung an `configuration.yaml`, `ports`, Audio-Geräten oder `go2rtc`. Nur die Custom Integration installieren, HA neu starten und den Eintrag über die Oberfläche anlegen. Der Sidecar verwendet die bereits vorhandene Portzuordnung `8123:8123`. Keine Router-Portfreigabe und kein zusätzlicher HTTP-Port.
 
-Die Diagnose kann Unterschiede zur erfolgreichen Mac-Anmeldung eingrenzen, aber **sie kann das im HA-Formular gespeicherte Passwort nicht als korrekt beweisen**. Bei dauerhaftem `403` zuerst den in HA gespeicherten IP-Telefon-Zugang lokal neu prüfen; keine Zugangsdaten, SIP-Rohmitschnitte oder komplette HA-Konfigurationsdateien versenden. Für eine erneute Anmeldung nur den deaktivierten Eintrag gezielt aktivieren bzw. neu laden, wenn kein zweiter SIP-Client mit demselben Konto aktiv ist.
+Der frühere Sidecar-Ansatz befindet sich auf `feat/host-sip-sidecar`; diese Version ergänzt insbesondere den laufenden Klingelstatus und ersetzt die damaligen Heartbeats. **Sidecar und Integration zusammen aktualisieren**, da das Nachrichtenformat geändert wurde. Nur ein Sidecar darf das verwendete IP-Telefon-Konto anmelden.
 
-## Lokale Tests
+## 1. Eigenes IP-Telefon im Speedport anlegen
 
-`python3 tests/test_speedport.py` (mit Home-Assistant-Modulattrappen für SIP-Protokoll; ersetzt keinen HA-Start oder Speedport-Livetest).
+Im lokalen Router-Webinterface (`http://speedport.ip`) unter **Telefonie / IP-Telefonanlage** ein zusätzliches IP-Telefon anlegen; Menübezeichnungen können je nach Modell/Firmware abweichen. Eine interne SIP-Kennung, den Authentifizierungsnamen und ein eigenes Passwort für dieses IP-Telefon notieren. Die vom Router angezeigten Werte verwenden, nicht blind die Beispiele unten übernehmen.
+
+Diesem IP-Telefon die **gewünschten eingehenden Rufnummern** zuweisen. Ohne Zuordnung kann die Anmeldung funktionieren, ohne dass ein Anruf zugestellt wird. Bestehende Telefone und deren Rufnummernzuordnung nicht ersetzen.
+
+Das IP-Telefon-Passwort ist **nicht** das Router-Gerätepasswort oder der Telekom-Login. Der Registrar ist hier der lokale Speedport, **nicht `tel.t-online.de`**. Keine Zugangsdaten, Token, Rufnummern oder SIP-Rohmitschnitte veröffentlichen. Alte direkte `speedport_ring`-/`sip_doorbell`-Einträge deaktivieren; vor dem neuen Relay-Eintrag alte direkte `speedport_ring`-Einträge entfernen.
+
+## 2. Geheimnisdateien lokal auf dem Pi
+
+Im bestehenden Compose-Verzeichnis `~/berghof-homeassistant`:
+
+```sh
+cd ~/berghof-homeassistant
+install -d -m 700 speedport_ring_secrets
+umask 077
+openssl rand -hex 32 > speedport_ring_secrets/token
+nano speedport_ring_secrets/sip.json
+```
+
+In `sip.json` die **tatsächlichen IP-Telefon-Werte** eintragen:
+
+```json
+{
+  "registrar": "speedport.ip",
+  "registrar_port": 5060,
+  "username": "**71",
+  "auth_username": "nutzer-1@speedport.ip",
+  "password": "HIER_DAS_IP_TELEFON_PASSWORT_EINTRAGEN",
+  "listen_port": 5062
+}
+```
+
+`**71` und `nutzer-1@speedport.ip` sind nur Beispiele. Port `5062/udp` muss auf dem Pi frei sein. Falls `speedport.ip` nicht aufgelöst wird, die LAN-IP des Routers als `registrar` verwenden; den vom Speedport vorgegebenen Authentifizierungsnamen dabei unverändert lassen.
+
+Der Container läuft als UID/GID `65532`, ohne Root-Rechte. Die einzeln eingebundenen Secret-Dateien müssen für diese UID lesbar sein:
+
+```sh
+sudo chown 65532:65532 speedport_ring_secrets/sip.json speedport_ring_secrets/token
+sudo chmod 600 speedport_ring_secrets/sip.json speedport_ring_secrets/token
+```
+
+Das Verzeichnis bleibt für deinen Benutzer zugänglich und sonst geschlossen. Zum späteren Ändern der SIP-Datei `sudoedit` verwenden. Das Token mit `sudo cat speedport_ring_secrets/token` **nur lokal** anzeigen und in HA eintragen; nicht in Shell-Befehle, Compose, Git oder Chat kopieren. Die Dateien werden nicht in das Image eingebaut.
+
+## 3. Integration installieren und über die HA-Oberfläche verbinden
+
+Den aktualisierten Projektstand unter `~/scratch/speedport-ring` bereitstellen. Von dort ausschließlich den Integrationsordner in das bestehende HA-Konfigurationsvolume kopieren:
+
+```sh
+cd ~/berghof-homeassistant
+mkdir -p homeassistant_config/custom_components
+cp -R ../scratch/speedport-ring/custom_components/speedport_ring homeassistant_config/custom_components/
+docker compose restart homeassistant
+```
+
+In HA: **Einstellungen → Geräte & Dienste → Integration hinzufügen → Speedport Anrufereignisse → SIP-Sidecar**. Gerätenamen und das generierte Relais-Token eintragen. **Keine SIP-Zugangsdaten in HA**: sie bleiben nur in der Secret-Datei des Sidecars.
+
+Die Entitäten sind zunächst nicht verfügbar, bis der Sidecar erfolgreich am Speedport registriert ist. Der direkte SIP-Modus bleibt für bestehende Installationen erhalten, ist für diesen Bridge-Aufbau aber nicht geeignet.
+
+## 4. Nur den Sidecar bauen und starten
+
+Deine vorhandene Service-Definition mit `sidecar/Dockerfile`, Host-Netz und den beiden Secret-Mounts passt. `sidecar/compose.example.yaml` zeigt zusätzliche optionale Härtung und `stop_grace_period: 30s`; **nicht als separate Compose-Datei starten**, sondern bei Bedarf nur diesen Dienst im bestehenden Compose anpassen. Die Dienste `homeassistant` und `go2rtc` unverändert lassen.
+
+```sh
+cd ~/berghof-homeassistant
+docker compose config --quiet
+docker compose build speedport-ring-sip
+docker compose up -d --no-deps speedport-ring-sip
+docker compose logs --tail=80 speedport-ring-sip
+```
+
+Erwartet: `SIP registration successful`. Danach muss **Klingelt = off** erscheinen. Bei einem echten eingehenden Anruf: `Ring forwarded; HA status=204`, Ereignistyp `ring` und **Klingelt = on**. Auflegen bzw. an einem anderen Telefon annehmen: **Klingelt = off**. Der Sidecar selbst darf den Anruf nicht annehmen.
+
+`restart: "no"` während der Erstprüfung beibehalten. Nach erfolgreichem echten Klingeltest nur beim Sidecar auf `restart: unless-stopped` umstellen, damit er nach einem Pi-Neustart automatisch wiederkommt.
+
+## 5. Beispiel: Lampe solange es klingelt blinken lassen
+
+In HA eine Automation über die Oberfläche anlegen und im YAML-Editor dieses Beispiel verwenden; **die tatsächlichen Entitäts-IDs** aus HA einsetzen. Es sind keine Einträge in `configuration.yaml` nötig.
+
+```yaml
+alias: Telefonklingeln – Flur blinkt
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.speedport_ring_ringing
+    to: "on"
+actions:
+  - action: scene.create
+    data:
+      scene_id: speedport_ring_lampe_vorher
+      snapshot_entities:
+        - light.flur
+  - repeat:
+      while:
+        - condition: state
+          entity_id: binary_sensor.speedport_ring_ringing
+          state: "on"
+        - condition: template
+          value_template: "{{ repeat.index <= 60 }}"
+      sequence:
+        - action: light.turn_on
+          target:
+            entity_id: light.flur
+        - delay:
+            milliseconds: 500
+        - action: light.turn_off
+          target:
+            entity_id: light.flur
+        - delay:
+            milliseconds: 500
+  - action: scene.turn_on
+    target:
+      entity_id: scene.speedport_ring_lampe_vorher
+mode: single
+```
+
+Die Schleife ist auf etwa eine Minute begrenzt und stellt anschließend den vorherigen Lampenzustand wieder her. Keine weiteren Automationen gleichzeitig dieselbe Lampe steuern lassen, wenn dieser Zustand zuverlässig wiederhergestellt werden soll.
+
+Für einen einmaligen Auslöser pro Anruf stattdessen die `event`-Entität verwenden: Ihre Zustandsänderung ist der Ereigniszeitstempel, das Attribut `event_type` ist `ring`. `unknown`/`unavailable` bei Zustandsauslösern ausschließen, damit ein Neustart oder Wiederverbinden nicht als neuer Anruf gilt. **Der Zeitstempel ist kein dauerhafter Klingelstatus.**
+
+## Fehler und Datenschutz
+
+- **`401 → 200`**: normale Digest-Anmeldung. **`403` bzw. erneute `401`/`407` nach Digest**: weitere Anmeldeversuche stoppen bis zum Neustart. IP-Telefon-Konto, Passwort und parallel laufende Clients lokal prüfen; nicht durch automatisches Neustarten kaschieren.
+- **Timeout**: Routeradresse, DNS und LAN-Zugriff prüfen. Der Client sendet SIP-UDP-Pakete mit begrenzten Wiederholungen und erneuert die Anmeldung vor der gewährten Ablaufzeit.
+- **Anmeldung erfolgreich, kein Klingeln**: eingehende Rufnummernzuordnung am Speedport und freien/erreichbaren lokalen SIP-Port prüfen.
+- **HA-Relay `404`/nicht erreichbar**: Integration geladen? Bestehende `8123:8123`-Zuordnung erreichbar? Der Sidecar verwendet HTTP auf Loopback; keine öffentliche URL.
+- **HA-Relay `403`**: Token auf dem Pi und im HA-Eintrag müssen identisch sein. Zum Ändern des Tokens den Relay-Eintrag entfernen und neu anlegen.
+- **Sidecar endet sofort**: Secret-Dateien, JSON und UID-Dateirechte prüfen. Eine lokale Prüfung ohne SIP-Anmeldung ist möglich: `docker compose run --rm --no-deps --entrypoint python3 speedport-ring-sip -c 'import relay; relay.read_configuration(); print("Konfiguration lesbar und gueltig")'`.
+
+Alle 15 Sekunden wird der aktuelle Zustand gesendet, **auch bei fehlgeschlagener SIP-Anmeldung**. Nach 45 Sekunden ohne gültigen neuen Heartbeat (Prüfung alle 5 Sekunden) wird HA `unavailable`. Kurze HTTP-Fehler werden begrenzt wiederholt; Duplikate lösen keinen zweiten Ring aus. Bei längeren HA-Ausfällen können Anrufereignisse verloren gehen; ein späterer Heartbeat stellt den **aktuellen** Zustand wieder her, ohne einen historischen Anruf zu erfinden.
+
+Der Webhook ist lokal beschränkt und token-geschützt. Übertragen werden nur Zeitpunkt, Sequenz, Registrierungszustand, Anrufanzahl und erlaubte Diagnosefelder — **keine Rufnummern, SIP-Kopfzeilen, Passwörter oder Digest-Werte**. Die HA-Diagnose ist ebenfalls auf erlaubte Felder beschränkt. Der optionale direkte SIP-Modus behält seine bisherigen Anruferattribute; diese können private Rufnummern enthalten.
+
+Stoppen: `docker compose stop speedport-ring-sip`. Dabei wird eine Abmeldung versucht. Bei hartem Absturz kann die alte Registrierung bis zur vom Router gewährten Ablaufzeit bestehen bleiben; keinen zweiten Client mit demselben Konto starten.
+
+## Entwicklungsprüfung und Grenzen
+
+Python 3.13+ für den Sidecar, Home Assistant 2026.10.0 / Python 3.14 für den HA-Smoke-Test:
+
+```sh
+python3 -m pip install -r tests/requirements.txt
+python3 -m unittest discover -s tests -p 'test_*.py'
+# In einer separaten Python-3.14-Testumgebung:
+python -m pip install homeassistant==2026.10.0 voluptuous
+python -m unittest discover -s tests -p 'ha_smoke.py'
+docker build -f sidecar/Dockerfile -t speedport-ring-sip:local .
+```
+
+Die Tests prüfen Digest, SIP-Paketwiederholungen, echte lokale UDP→HTTP-Zustellung, Anrufende, Duplikate, Tokenprüfung, Heartbeat-Ausfall sowie HA-Einrichtung/Entitäten/Entladen. Sie ersetzen **keinen echten Anruf am Speedport oder ein Deployment auf dem Pi**. Das neue IP-Telefon muss dort zuerst angelegt werden. `tests/container_sip_probe.py` ist der ältere einmalige Registrierungsprobe-Code; nicht parallel zum Sidecar verwenden und nicht mit einem Klingeltest verwechseln.
+
+Der Pi und Speedport können in einem anderen Netz als der Entwicklungsrechner stehen. Entwicklung und lokale Simulation benötigen keinen Zugriff auf dieses Zielnetz; Installation, Anmeldung und echter Anruf erfolgen später dort.
+
+Teile des SIP-Clients basieren auf CReimer/sip-doorbell; siehe LICENSE und NOTICE.

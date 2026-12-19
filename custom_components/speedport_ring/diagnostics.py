@@ -1,4 +1,5 @@
 """Only allowlisted registration diagnostics; no SIP packets or credentials."""
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 

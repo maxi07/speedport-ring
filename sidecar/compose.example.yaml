@@ -1,0 +1,20 @@
+# Use ONLY this service in ~/berghof-homeassistant/docker-compose.yml.
+# Keep homeassistant, go2rtc and all their settings unchanged.
+services:
+  speedport-ring-sip:
+    build:
+      context: ../scratch/speedport-ring
+      dockerfile: sidecar/Dockerfile
+    image: speedport-ring-sip:local
+    container_name: speedport-ring-sip
+    network_mode: host
+    restart: "no" # Use unless-stopped after a successful live call test.
+    stop_grace_period: 30s
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./speedport_ring_secrets/sip.json:/run/secrets/speedport_ring.json:ro
+      - ./speedport_ring_secrets/token:/run/secrets/speedport_ring_token:ro
