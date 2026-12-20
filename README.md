@@ -20,7 +20,100 @@ Speedport -- SIP/UDP im LAN --> speedport-ring-sip (Host-Netz)
 
 **Die bestehende Home-Assistant-Konfiguration bleibt unverändert:** kein Wechsel von `network_mode`, kein neues HA-Image, keine Änderung an `configuration.yaml`, `ports`, Audio-Geräten oder `go2rtc`. Nur die Custom Integration installieren, HA neu starten und den Eintrag über die Oberfläche anlegen. Der Sidecar verwendet die bereits vorhandene Portzuordnung `8123:8123`. Keine Router-Portfreigabe und kein zusätzlicher HTTP-Port.
 
+**Ab 0.4.0 werden die IP-Telefon-Zugangsdaten direkt in HA verwaltet.** Der interne Verbindungstoken wird automatisch erzeugt bzw. bei Migration beibehalten, nicht mehr manuell eingegeben. HA stellt nur die benötigten Daten in einem geschützten Unterordner bereit; der Sidecar bindet diesen read-only ein. Die bisherigen manuell konfigurierten Sidecars bleiben kompatibel.
+
 Der frühere Sidecar-Ansatz befindet sich auf `feat/host-sip-sidecar`; diese Version ergänzt insbesondere den laufenden Klingelstatus und ersetzt die damaligen Heartbeats. **Sidecar und Integration zusammen aktualisieren**, da das Nachrichtenformat geändert wurde. Nur ein Sidecar darf das verwendete IP-Telefon-Konto anmelden.
+
+## Produktivstand 0.4.0: HA verwaltet die Zugangsdaten
+
+### Voraussetzungen
+
+HA läuft als UID **0** (bei der beschriebenen Docker-Installation bestätigt) oder **65532**. Die erzeugte Datei und ihr eigener Ordner gehören UID/GID 65532, mit Datei-Modus `600` und Ordner-Modus `700`. Es werden weder das gesamte HA-Konfigurationsvolume noch dessen `.storage`-Dateien in den Sidecar eingebunden.
+
+Das IP-Telefon muss am Speedport angelegt und den eingehenden Rufnummern zugewiesen sein. SIP und Zertifikatsvertrauen bleiben im Sidecar; der HA-Bridge-Container muss den Router nicht per SIP erreichen können.
+
+### Einen funktionierenden 0.3.0-Relay-Eintrag migrieren
+
+1. Im Wartungsfenster Compose, vorhandene Secret-Dateien, Sidecar-Image und HA-Konfigurationsvolume sichern. Alten Sidecar stoppen. Während der Migration keine Blinklicht-Automation aktiv lassen.
+2. Den neuen Projektstand in einem separaten Checkout bereitstellen, ohne den bisherigen Checkout zurückzusetzen. Für Produktion einen geprüften vollständigen Commit-SHA verwenden und den SHA notieren; nicht unbeaufsichtigt die wechselnde PR-Spitze aktualisieren.
+3. Den alten Integrationsordner aus `homeassistant_config/custom_components/speedport_ring` in die Sicherung verschieben und den neuen **vollständig** einsetzen. HA neu starten. **Den bestehenden Relay-Eintrag nicht löschen.**
+4. In HA beim bestehenden Speedport-Eintrag **Neu konfigurieren** wählen und Registrar, SIP-Kennung, Authentifizierungsname, IP-Telefon-Passwort und lokalen Port eintragen. Speichern. Die Entitäts-IDs und der interne Token bleiben erhalten. Alte `sip.json`-/Token-Dateien werden nicht mehr automatisch geändert.
+5. HA erzeugt `/config/speedport_ring_sidecar/ENTRY_ID/config.json`. Die `ENTRY_ID` und den zugehörigen Hostpfad ohne Geheimnisse ausgeben:
+
+```sh
+docker exec -i homeassistant python3 - <<'PY'
+import json
+from pathlib import Path
+
+entries = json.loads(Path("/config/.storage/core.config_entries").read_text())["data"]["entries"]
+for entry in entries:
+    if entry["domain"] == "speedport_ring" and entry["data"].get("managed"):
+        print("ENTRY_ID:", entry["entry_id"])
+        print("Host-Verzeichnis: ./homeassistant_config/speedport_ring_sidecar/" + entry["entry_id"])
+PY
+```
+
+6. Ausschließlich beim Sidecar die beiden alten Secret-Mounts durch **einen Verzeichnis-Mount** ersetzen. Die bestehenden HTTPS-Variablen und den öffentlichen Zertifikats-Mount behalten:
+
+```yaml
+environment:
+  SPEEDPORT_MANAGED_CONFIG: /run/speedport_ring/config.json
+  SPEEDPORT_HA_URL: https://127.0.0.1:8123/api/webhook/speedport_ring
+  SPEEDPORT_HA_TLS_SERVER_NAME: kiosk.local
+  SPEEDPORT_HA_CA_FILE: /run/certs/ha-ca.pem
+volumes:
+  - type: bind
+    source: ./homeassistant_config/speedport_ring_sidecar/ENTRY_ID
+    target: /run/speedport_ring
+    read_only: true
+    bind:
+      create_host_path: false
+  - ./speedport_ring_certs/ha-ca.pem:/run/certs/ha-ca.pem:ro
+```
+
+`ENTRY_ID` durch die tatsächlich angezeigte ID ersetzen; `kiosk.local`/Zertifikatsdatei durch die bereits funktionierenden Werte. `create_host_path: false` verhindert, dass Docker bei einem falschen Pfad unbemerkt einen leeren Ordner anlegt. **Nicht nur `config.json` einzeln mounten:** HA ersetzt die Datei atomar, was bei einem einzelnen Datei-Mount nicht zuverlässig sichtbar wäre.
+
+7. Nur den Sidecar bauen, Konfiguration/HTTPS prüfen und neu erstellen:
+
+```sh
+cd ~/berghof-homeassistant
+docker compose config --quiet
+docker compose build speedport-ring-sip
+docker compose run --rm --no-deps --entrypoint python3 speedport-ring-sip \
+  -c 'import relay; relay.read_configuration(); relay.check_ha_connection(); print("HA-Konfiguration und HTTPS geprueft")'
+docker compose up -d --no-deps --force-recreate speedport-ring-sip
+docker compose logs --tail=80 speedport-ring-sip
+```
+
+Der Prüfaufruf zeigt keine Geheimnisse und registriert noch kein SIP-Telefon. Erwartet: `SIP registration successful`, HA **Klingelt = off**, beim echten Anruf **on** und `ring`, anschließend **off**.
+
+### Neue Einrichtung und spätere Änderungen
+
+Für neue Einträge in HA **SIP-Sidecar mit Zugangsdaten in Home Assistant** wählen. Die Eingabe umfasst keine Token-Felder. Danach den erzeugten Ordner wie oben mounten. Im HA-Formular werden die Werte geprüft, nicht die tatsächliche SIP-Anmeldung: erst der Sidecar meldet den Erfolg.
+
+Zugangsdaten später über **Neu konfigurieren** ändern. Innerhalb ungefähr fünf Sekunden bemerkt der Sidecar die Änderung, meldet die alte SIP-Sitzung ab und startet die neue. Das unterbricht einen laufenden Klingelvorgang; Änderungen möglichst im Ruhezustand durchführen. Keine Container-Neuerstellung nötig, solange Pfad und TLS-Einstellungen gleich bleiben. Fehlerhafte neue Zugangsdaten werden nicht still durch alte ersetzt.
+
+Bei Entfernen/Deaktivieren des HA-Eintrags wird die erzeugte Datei gelöscht. Der Sidecar beendet die SIP-Sitzung und wartet auf eine gültige Konfiguration. Beim normalen HA-Neustart bleibt die Konfiguration dagegen verfügbar. Eine beschädigte, fehlende oder zu offen lesbare Datei beendet die Sitzung ebenfalls und wird ausdrücklich protokolliert.
+
+### Dauerbetrieb, Sicherung und Rückweg
+
+Nach dem Migrationstest beim Sidecar `restart: unless-stopped`, `stop_grace_period: 30s`, `read_only: true`, `cap_drop: [ALL]` und `security_opt: ["no-new-privileges:true"]` verwenden. Der nicht privilegierte Benutzer ist im Dockerfile festgelegt. Den Build-Kontext auf einen dauerhaften Checkout außerhalb `scratch` umstellen und einen geprüften Commit sowie das dazugehörige Image festhalten. Beispiel für eine lokale Image-Version:
+
+```sh
+docker image tag speedport-ring-sip:local speedport-ring-sip:0.4.0
+```
+
+Danach `image: speedport-ring-sip:0.4.0` in Compose setzen. Ein lokaler Tag allein ersetzt keine Sicherung des Images/Quellstands und kann überschrieben werden. Ein Commit-SHA ist keine Behauptung, dass eine GitHub-Release oder ein Git-Tag bereits existiert.
+
+HA-Backups enthalten jetzt SIP-Zugangsdaten sowohl im HA-Eintrag als auch in der erzeugten Datei. Das ist keine zusätzliche Verschlüsselung; diese Backups vertraulich behandeln. Öffentliches TLS-Zertifikat und Container-Einstellungen getrennt sichern. Alte manuelle Secret-Dateien erst nach erfolgreicher Migration aus dem aktiven Deployment entfernen und geschützt in der Rückwegsicherung aufbewahren.
+
+Rückweg: Sidecar stoppen, alten Integrationsordner und Compose/Secret-Mounts samt altem Image wiederherstellen. Der interne Token bleibt bei Migration unverändert, damit der alte manuelle Relay-Modus wieder funktioniert. Der HA-Eintrag enthält dabei weiterhin die neu eingegebenen Zugangsdaten; für deren vollständiges Zurücksetzen die konsistente HA-Konfigurationssicherung nutzen, nicht `.storage` manuell bearbeiten.
+
+Vor endgültiger Freigabe prüfen: echter Anruf/Annahme/Auflegen, Änderung über die HA-Oberfläche, HA-Neustart, Sidecar-Neustart, automatische Registrierungsverlängerung und zuletzt im Wartungsfenster ein Pi-Neustart. Keine automatische PR-/Git-Aktualisierung im produktiven Betrieb.
+
+## Manuelle Einrichtung (Kompatibilitätsmodus)
+
+Die folgenden Schritte gelten weiterhin für den alten manuellen Relay-Modus. Für neue Produktivinstallationen die HA-Verwaltung oben verwenden.
 
 ## 1. Eigenes IP-Telefon im Speedport anlegen
 
@@ -83,7 +176,7 @@ Die Entitäten sind zunächst nicht verfügbar, bis der Sidecar erfolgreich am S
 
 ## 4. Nur den Sidecar bauen und starten
 
-Deine vorhandene Service-Definition mit `sidecar/Dockerfile`, Host-Netz und den beiden Secret-Mounts passt. `sidecar/compose.example.yaml` zeigt zusätzliche optionale Härtung und `stop_grace_period: 30s`; **nicht als separate Compose-Datei starten**, sondern bei Bedarf nur diesen Dienst im bestehenden Compose anpassen. Die Dienste `homeassistant` und `go2rtc` unverändert lassen.
+Deine vorhandene manuelle Service-Definition mit `sidecar/Dockerfile`, Host-Netz und den beiden Secret-Mounts passt weiterhin. `sidecar/compose.example.yaml` zeigt dagegen die neue HA-verwaltete Variante samt Härtung; die Mounts nicht mit dem manuellen Modus vermischen. **Nicht als separate Compose-Datei starten**, sondern nur den passenden Dienst im bestehenden Compose anpassen. Die Dienste `homeassistant` und `go2rtc` unverändert lassen.
 
 **Wenn HA bereits HTTPS nutzt, zuerst die HTTPS-Einstellungen unten setzen.** HTTP an einem HTTPS-Port liefert oft `curl: (52) Empty reply from server` und Status `000`. Ein HTTPS-Webhook mit `403` bei leerem JSON beweist dagegen, dass der Handler erreichbar ist und fehlende Tokens ablehnt. Nicht die produktive HA-Konfiguration auf HTTP umstellen.
 
@@ -146,7 +239,7 @@ docker compose run --rm --no-deps --entrypoint python3 speedport-ring-sip \
 
 Erwartet: `HA-Verbindung und Webhook geprueft`. `SSLCertVerificationError` bedeutet, dass Name, Gültigkeit oder Vertrauenskette nicht passen; nicht mit abgeschalteter Prüfung umgehen. Ein `HTTPError` mit anderem Code als `403` bedeutet, dass der erwartete Handler nicht erreicht wurde.
 
-Die HTTPS-Ergänzung betrifft nur den Sidecar. Eine bereits installierte HA-Integration **0.3.0** kann dafür unverändert bleiben; kein HA-Neustart nötig.
+Nur für die HTTPS-Ergänzung genügt eine bereits installierte HA-Integration **0.3.0**. Die automatische Zugangsdatenverwaltung benötigt dagegen Integration und Sidecar **0.4.0**.
 
 ## 5. Beispiel: Lampe solange es klingelt blinken lassen
 

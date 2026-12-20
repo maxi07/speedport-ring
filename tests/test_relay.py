@@ -295,6 +295,101 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(worker, return_exceptions=True)
             transport.close()
 
+    async def test_managed_configuration_waits_reloads_and_revokes_sip(self):
+        loop = asyncio.get_running_loop()
+        transport, registrar = await loop.create_datagram_endpoint(
+            Registrar, local_addr=("127.0.0.1", 0)
+        )
+        stop = asyncio.Event()
+        task = None
+        original_wait = sidecar.wait_for_stop
+
+        async def fast_wait(event, seconds=5):
+            await original_wait(event, 0.02)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "config.json"
+            config = {
+                "registrar": "127.0.0.1",
+                "registrar_port": transport.get_extra_info("sockname")[1],
+                "listen_port": self.free_port(),
+                "username": "**71",
+                "auth_username": "test-user",
+                "password": "test-password",
+            }
+
+            def write_configuration(data):
+                temporary = path.with_suffix(".new")
+                temporary.write_text(json.dumps(data))
+                temporary.chmod(0o600)
+                temporary.replace(path)
+
+            try:
+                with (
+                    patch.dict(
+                        sidecar.os.environ,
+                        {
+                            "SPEEDPORT_MANAGED_CONFIG": str(path),
+                            "SPEEDPORT_HA_URL": str(
+                                self.http.make_url("/api/webhook/speedport_ring")
+                            ),
+                        },
+                    ),
+                    patch.object(sidecar, "wait_for_stop", fast_wait),
+                ):
+                    task = asyncio.create_task(sidecar.run_managed(stop))
+                    await asyncio.sleep(0.05)
+                    self.assertEqual(registrar.requests, [])
+                    write_configuration({"version": 1, "sip": config, "token": TOKEN})
+                    await self.wait_until(lambda: self.client.registered)
+                    old_request_count = len(registrar.requests)
+                    new_config = {
+                        **config,
+                        "username": "**72",
+                        "listen_port": self.free_port(),
+                    }
+                    write_configuration(
+                        {"version": 1, "sip": new_config, "token": TOKEN}
+                    )
+                    await self.wait_until(
+                        lambda: any(
+                            "<sip:**72@" in item.header("From")
+                            and item.header("Authorization")
+                            for item in registrar.requests
+                        )
+                    )
+                    self.assertTrue(registrar.unregistered.is_set())
+                    self.assertGreater(len(registrar.requests), old_request_count)
+                    self.assertTrue(
+                        any(
+                            item.header("Expires") == "0"
+                            and "<sip:**71@" in item.header("From")
+                            for item in registrar.requests
+                        )
+                    )
+                    await self.wait_until(lambda: self.client.registered)
+                    registrar.call("INVITE")
+                    await self.wait_until(lambda: len(self.rings) == 1)
+                    path.unlink()
+                    await self.wait_until(lambda: not self.client.registered)
+                    self.assertEqual(self.client.active_call_count, 0)
+                    request_count = len(registrar.requests)
+                    await asyncio.sleep(0.1)
+                    self.assertEqual(len(registrar.requests), request_count)
+                    stop.set()
+                    await asyncio.wait_for(task, 3)
+            finally:
+                stop.set()
+                if task is not None and not task.done():
+                    await asyncio.wait_for(task, 3)
+                transport.close()
+
+    @staticmethod
+    def free_port():
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            return probe.getsockname()[1]
+
     async def wait_until(self, predicate):
         async with asyncio.timeout(3):
             while not predicate():

@@ -11,6 +11,7 @@ import re
 import secrets
 import signal
 import ssl
+import stat
 import sys
 import time
 import urllib.error
@@ -25,6 +26,36 @@ DEFAULT_HA_URL = "http://127.0.0.1:8123/api/webhook/speedport_ring"
 
 
 def read_configuration() -> tuple[dict[str, Any], str]:
+    managed_path = os.environ.get("SPEEDPORT_MANAGED_CONFIG")
+    if managed_path is not None:
+        if not managed_path:
+            raise ValueError("managed configuration path must not be empty")
+        descriptor = os.open(managed_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, encoding="utf-8") as file:
+            info = os.fstat(file.fileno())
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.geteuid()
+                or stat.S_IMODE(info.st_mode) != 0o600
+                or info.st_size > 16384
+            ):
+                raise PermissionError(
+                    "managed configuration requires owner-only access"
+                )
+            data = json.loads(file.read(16385))
+        if (
+            not isinstance(data, dict)
+            or type(data.get("version")) is not int
+            or data["version"] != 1
+        ):
+            raise ValueError("unsupported managed configuration format")
+        config = data.get("sip")
+        token = data.get("token")
+        if not isinstance(config, dict):
+            raise TypeError("SIP configuration must be a JSON object")
+        validate_configuration(config)
+        validate_token(token)
+        return config, token
     config_path = Path(
         os.environ.get("SPEEDPORT_CONFIG", "/run/secrets/speedport_ring.json")
     )
@@ -37,9 +68,18 @@ def read_configuration() -> tuple[dict[str, Any], str]:
         .read_text(encoding="utf-8")
         .strip()
     )
-    if not 32 <= len(token) <= 128 or not token.isascii() or not token.isalnum():
-        raise ValueError("relay token must contain 32-128 ASCII letters or digits")
+    validate_token(token)
     return config, token
+
+
+def validate_token(token: Any) -> None:
+    if (
+        not isinstance(token, str)
+        or not 32 <= len(token) <= 128
+        or not token.isascii()
+        or not token.isalnum()
+    ):
+        raise ValueError("relay token must contain 32-128 ASCII letters or digits")
 
 
 class _LoopbackHTTPSConnection(http.client.HTTPSConnection):
@@ -191,28 +231,28 @@ class SidecarRelay:
                 self.queue.task_done()
 
 
-async def main() -> None:
-    config, token = read_configuration()
+async def run_session(config: dict[str, Any], token: str, stop: asyncio.Event) -> None:
     client = SIPDoorbellClient(config)
     relay = SidecarRelay(
         client, token, os.environ.get("SPEEDPORT_HA_URL", DEFAULT_HA_URL)
     )
     # Validate TLS settings locally; HA may still be starting or temporarily offline.
     create_ha_connection(relay.url).close()
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, stop.set)
     client.add_ring_listener(lambda attributes: relay.enqueue("ring"))
     client.add_availability_listener(relay.enqueue)
     await client.async_start()
     tasks = [
         asyncio.create_task(relay.heartbeat(), name="sidecar_heartbeat"),
         asyncio.create_task(relay.forward(), name="sidecar_forward"),
+        asyncio.create_task(stop.wait(), name="sidecar_session_stop"),
     ]
     _LOGGER.info("SIP sidecar started; registration running")
     try:
-        await stop.wait()
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+        if not stop.is_set():
+            raise RuntimeError("Sidecar relay task stopped unexpectedly")
     finally:
         for task in tasks:
             task.cancel()
@@ -222,6 +262,77 @@ async def main() -> None:
             await asyncio.to_thread(send_event, relay.url, relay.snapshot())
         except (OSError, ValueError, http.client.HTTPException) as err:
             _LOGGER.warning("Final HA state delivery failed: %s", type(err).__name__)
+
+
+async def wait_for_stop(stop: asyncio.Event, seconds: float = 5) -> None:
+    try:
+        await asyncio.wait_for(stop.wait(), timeout=seconds)
+    except TimeoutError:
+        return
+
+
+async def watch_configuration(
+    current: tuple[dict[str, Any], str],
+    stop: asyncio.Event,
+    session_stop: asyncio.Event,
+) -> None:
+    try:
+        while not stop.is_set():
+            await wait_for_stop(stop)
+            if stop.is_set():
+                break
+            try:
+                updated = await asyncio.to_thread(read_configuration)
+            except (OSError, ValueError, TypeError) as err:
+                _LOGGER.error(
+                    "Managed SIP configuration unavailable: %s", type(err).__name__
+                )
+                break
+            if updated != current:
+                _LOGGER.info("HA SIP configuration changed; restarting registration")
+                break
+    finally:
+        session_stop.set()
+
+
+async def run_managed(stop: asyncio.Event) -> None:
+    last_error = ""
+    while not stop.is_set():
+        try:
+            configuration = await asyncio.to_thread(read_configuration)
+        except (OSError, ValueError, TypeError) as err:
+            failure = type(err).__name__
+            if failure != last_error:
+                _LOGGER.warning(
+                    "Waiting for valid HA-managed SIP configuration: %s", failure
+                )
+            last_error = failure
+            await wait_for_stop(stop)
+            continue
+        last_error = ""
+        session_stop = asyncio.Event()
+        watcher = asyncio.create_task(
+            watch_configuration(configuration, stop, session_stop),
+            name="sidecar_config_watcher",
+        )
+        try:
+            await run_session(*configuration, session_stop)
+            if watcher.done() and not watcher.cancelled():
+                watcher.result()
+        finally:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+
+
+async def main() -> None:
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
+    if "SPEEDPORT_MANAGED_CONFIG" in os.environ:
+        await run_managed(stop)
+    else:
+        await run_session(*read_configuration(), stop)
 
 
 if __name__ == "__main__":

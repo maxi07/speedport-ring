@@ -4,7 +4,15 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .const import CONF_MODE, DOMAIN, MODE_RELAY, PLATFORMS
+from .const import (
+    CONF_MANAGED,
+    CONF_MODE,
+    DOMAIN,
+    MANAGED_DIRECTORY,
+    MODE_RELAY,
+    PLATFORMS,
+)
+from .provisioning import provision, remove_configuration
 from .relay import RelayClient
 from .sip import SIPDoorbellClient
 
@@ -16,6 +24,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         else SIPDoorbellClient(entry.data)
     )
     try:
+        if entry.data.get(CONF_MANAGED):
+            await hass.async_add_executor_job(
+                provision,
+                hass.config.path(MANAGED_DIRECTORY, entry.entry_id),
+                entry.data,
+            )
         await client.async_start()
     except OSError as err:
         await client.async_stop()
@@ -35,4 +49,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
     client = hass.data[DOMAIN].pop(entry.entry_id)
     await client.async_stop()
+    if entry.data.get(CONF_MANAGED) and entry.disabled_by is not None:
+        await async_remove_entry(hass, entry)
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    if entry.data.get(CONF_MANAGED):
+        await hass.async_add_executor_job(
+            remove_configuration, hass.config.path(MANAGED_DIRECTORY, entry.entry_id)
+        )

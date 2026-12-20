@@ -4,13 +4,40 @@
       "user": {
         "title": "Speedport Anrufereignisse",
         "menu_options": {
-          "relay": "SIP-Sidecar (empfohlen bei Docker-Bridge)",
+          "managed": "SIP-Sidecar mit Zugangsdaten in Home Assistant (empfohlen)",
+          "relay": "Manuell konfigurierter SIP-Sidecar (bestehende Installation)",
           "direct": "Direktes SIP (nur bei erreichbarem HA-Netzwerk)"
+        }
+      },
+      "managed": {
+        "title": "IP-Telefon-Zugangsdaten",
+        "description": "HA verwaltet SIP-Zugangsdaten und internen Token automatisch. Nur den erzeugten Konfigurationsordner read-only in den Host-Netz-Sidecar einbinden. HA muss als UID 0 oder 65532 laufen. Die Anmeldung erfolgt im Sidecar, nicht in HA; Zugangsdaten sind Teil des HA-Backups.",
+        "data": {
+          "device_name": "Name in Home Assistant",
+          "registrar": "Registrar (Speedport im lokalen Netz)",
+          "registrar_port": "Registrar-Port",
+          "username": "SIP-Kennung des IP-Telefons",
+          "auth_username": "Authentifizierungsname",
+          "password": "Passwort des IP-Telefons",
+          "listen_port": "Lokaler UDP-Port auf dem Pi"
+        }
+      },
+      "reconfigure": {
+        "title": "IP-Telefon-Zugangsdaten ändern",
+        "description": "Die Entitäten und der interne Token bleiben erhalten. Alte manuelle Relay-Einträge werden auf HA-Verwaltung umgestellt; danach nur den Sidecar-Mount anpassen. Änderungen starten die SIP-Anmeldung neu und unterbrechen einen laufenden Klingelvorgang.",
+        "data": {
+          "device_name": "Name in Home Assistant",
+          "registrar": "Registrar (Speedport im lokalen Netz)",
+          "registrar_port": "Registrar-Port",
+          "username": "SIP-Kennung des IP-Telefons",
+          "auth_username": "Authentifizierungsname",
+          "password": "Passwort des IP-Telefons",
+          "listen_port": "Lokaler UDP-Port auf dem Pi"
         }
       },
       "relay": {
         "title": "SIP-Sidecar verbinden",
-        "description": "Home Assistants Docker-Konfiguration bleibt unverändert. Das Token aus der lokalen Sidecar-Datei hier eintragen, keine SIP-Zugangsdaten. Der Sidecar sendet an http://127.0.0.1:8123/api/webhook/speedport_ring.",
+        "description": "Für bestehende manuelle Sidecars das Token aus der lokalen Datei eintragen. Für neue Installationen die automatische HA-Zugangsdatenverwaltung wählen. HTTP oder HTTPS bleibt auf Loopback.",
         "data": {
           "device_name": "Name in Home Assistant",
           "relay_token": "Relais-Token (32–128 ASCII-Buchstaben/Ziffern)"
@@ -35,10 +62,12 @@
       "listen_port_in_use": "Der lokale UDP-Port wird bereits von dieser Integration verwendet",
       "invalid_token": "Das Token muss 32–128 ASCII-Buchstaben oder Ziffern enthalten",
       "invalid_sip_config": "SIP-Kennung, Authentifizierungsname, Registrar oder Ports sind ungültig",
+      "unsupported_ha_user": "Für die geschützte Sidecar-Dateifreigabe muss HA als UID 0 oder 65532 laufen",
       "direct_exists": "Vorhandene direkte SIP-Einträge zuerst entfernen, um eine doppelte Anmeldung zu vermeiden"
     },
     "abort": {
       "already_configured": "Dieses SIP-Konto bzw. dieser Sidecar ist bereits eingerichtet",
+      "reconfigure_direct": "Direkte SIP-Einträge können hier nicht auf einen Sidecar umgestellt werden",
       "relay_exists": "Ein Sidecar-Eintrag besteht bereits; keine parallele direkte SIP-Anmeldung"
     }
   },
