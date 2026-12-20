@@ -14,6 +14,8 @@ Offizielle Referenzen:
 
 Die Integration liegt vollständig in `custom_components/speedport_ring`. Lokale Brand-Bilder sind in dessen `brand`-Ordner; `translations/en.json` und `de.json` sind vollständige Laufzeitübersetzungen. Der Sidecar ist ein separat betriebenes Docker-Programm: Der Marketplace installiert ihn nicht automatisch.
 
+Die HACS-Action kann ausschließlich **öffentliche** Repositories validieren. Bei einem privaten Repository schlägt dieser Job deshalb fehl, auch wenn lokale Prüfung, hassfest und HA-Tests bestehen. Nicht mit `ignore` oder `continue-on-error` umgehen; vor dem Release nach der bewussten Sichtbarkeitsänderung erneut ausführen.
+
 ## Freigabecheckliste
 
 1. Private Daten und Secrets im Repository **einschließlich Git-Historie** vor einer Sichtbarkeitsänderung prüfen. Keine Produktionskonfigurationen, Token, Rufnummern oder privaten TLS-Schlüssel veröffentlichen.
