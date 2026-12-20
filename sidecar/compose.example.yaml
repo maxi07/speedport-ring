@@ -3,9 +3,9 @@
 services:
   speedport-ring-sip:
     build:
-      context: ${SPEEDPORT_SOURCE:-../services/speedport-ring-0.4.1}
+      context: ${SPEEDPORT_SOURCE:-../services/speedport-ring}
       dockerfile: sidecar/Dockerfile
-    image: speedport-ring-sip:0.4.1
+    image: speedport-ring-sip:0.5.0
     container_name: speedport-ring-sip
     network_mode: host
     restart: unless-stopped # Use "no" until the first successful live call test.

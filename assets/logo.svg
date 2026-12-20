@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="650" height="256" viewBox="0 0 650 256">
+  <title>Speedport Ring</title>
+  <circle cx="128" cy="128" r="124" fill="#0b2239" stroke="#42c5e8" stroke-width="8"/>
+  <path d="M72 62c-8-2-14 4-16 14-8 37 20 86 60 112 23 14 46 19 64 8l16-16c5-5 3-12-3-15l-29-14c-6-3-12-2-16 3l-9 10c-22-8-43-30-51-52l10-10c5-4 6-10 3-16L87 65c-3-5-9-6-15-3z" fill="#ff65a8"/>
+  <g fill="none" stroke="#42c5e8" stroke-linecap="round" stroke-width="13">
+    <path d="M146 61c29 4 51 25 55 54"/>
+    <path d="M144 93c14 2 25 13 28 27"/>
+  </g>
+  <g font-family="Arial, Helvetica, sans-serif" font-weight="700">
+    <text x="280" y="113" font-size="68" fill="#15344b" textLength="370" lengthAdjust="spacingAndGlyphs">Speedport</text>
+    <text x="280" y="200" font-size="80" fill="#cf3676" textLength="185" lengthAdjust="spacingAndGlyphs">Ring</text>
+  </g>
+</svg>

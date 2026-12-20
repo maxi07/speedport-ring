@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from homeassistant.components.event import EventDeviceClass, EventEntity
+from homeassistant.components.event import EventEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -23,10 +23,9 @@ async def async_setup_entry(
 
 
 class SpeedportRingEvent(EventEntity):
-    _attr_device_class = EventDeviceClass.DOORBELL
     _attr_event_types: ClassVar[list[str]] = ["ring"]
     _attr_has_entity_name = True
-    _attr_name = "Anruf"
+    _attr_translation_key = "call"
     _attr_suggested_object_id = "speedport_ring"
 
     def __init__(

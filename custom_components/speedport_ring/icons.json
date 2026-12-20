@@ -1,0 +1,13 @@
+{
+  "entity": {
+    "event": {
+      "call": {"default": "mdi:phone-incoming"}
+    },
+    "binary_sensor": {
+      "ringing": {
+        "default": "mdi:phone",
+        "state": {"off": "mdi:phone", "on": "mdi:phone-ring"}
+      }
+    }
+  }
+}

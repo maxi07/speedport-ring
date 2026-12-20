@@ -24,7 +24,7 @@ RELAY_TIMEOUT = 45
 DEFAULT_REGISTRAR = "speedport.ip"
 DEFAULT_REGISTRAR_PORT = 5060
 DEFAULT_LISTEN_PORT = 5062
-DEFAULT_DEVICE_NAME = "Speedport Anruf"
+DEFAULT_DEVICE_NAME = "Speedport"
 REGISTER_EXPIRES = timedelta(hours=1)
 REGISTER_RETRY = timedelta(seconds=30)
 CALL_TIMEOUT = timedelta(minutes=2)

@@ -1,7 +1,8 @@
-"""Exercise the UI flow, actual HA entities, webhook and unloading on HA 2026.10."""
+"""Exercise the actual HA setup, translations, entities, webhook and migration."""
 
 from __future__ import annotations
 
+import importlib
 import json
 import pathlib
 import shutil
@@ -14,10 +15,17 @@ from unittest.mock import patch
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from homeassistant import loader
-from homeassistant.bootstrap import async_from_config_dict
+from homeassistant.bootstrap import async_load_base_functionality
 from homeassistant.components import webhook
-from homeassistant.config_entries import ConfigEntryDisabler
+from homeassistant.config_entries import (
+    ConfigEntries,
+    ConfigEntryDisabler,
+    ConfigEntryState,
+)
 from homeassistant.core import HomeAssistant
+from homeassistant.core_config import async_process_ha_core_config
+from homeassistant.helpers.http import KEY_HASS
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.setup import async_setup_component
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -26,6 +34,12 @@ TOKEN = "s" * 40
 
 class HomeAssistantTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        for name in tuple(sys.modules):
+            if name == "custom_components" or name.startswith(
+                "custom_components.speedport_ring"
+            ):
+                sys.modules.pop(name)
+        importlib.invalidate_caches()
         self.config = tempfile.TemporaryDirectory()
         shutil.copytree(
             ROOT / "custom_components",
@@ -35,9 +49,12 @@ class HomeAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.hass = HomeAssistant(self.config.name)
         self.hass.config.skip_pip = True
         loader.async_setup(self.hass)
-        self.assertIs(
-            await async_from_config_dict({"homeassistant": {}}, self.hass), self.hass
-        )
+        self.hass.config_entries = ConfigEntries(self.hass, {})
+        self.assertTrue(await async_load_base_functionality(self.hass))
+        for domain in ("persistent_notification", "homeassistant"):
+            self.assertTrue(await async_setup_component(self.hass, domain, {}))
+        await async_process_ha_core_config(self.hass, {})
+        self.hass.config.language = "en"
         self.assertTrue(await async_setup_component(self.hass, "speedport_ring", {}))
         for name in ("check_provisioning_user",):
             patcher = patch(f"custom_components.speedport_ring.config_flow.{name}")
@@ -60,8 +77,11 @@ class HomeAssistantTests(unittest.IsolatedAsyncioTestCase):
             "speedport_ring", context={"source": "user"}
         )
         self.assertEqual(flow["type"], "menu")
+        advanced = await self.hass.config_entries.flow.async_configure(
+            flow["flow_id"], {"next_step_id": "advanced"}
+        )
         form = await self.hass.config_entries.flow.async_configure(
-            flow["flow_id"], {"next_step_id": "relay"}
+            advanced["flow_id"], {"next_step_id": "relay"}
         )
         invalid = await self.hass.config_entries.flow.async_configure(
             form["flow_id"], {"device_name": "Speedport", "relay_token": "short"}
@@ -72,6 +92,7 @@ class HomeAssistantTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result["type"], "create_entry")
         await self.hass.async_block_till_done()
+        self.assertEqual(result["result"].state, ConfigEntryState.LOADED)
         return result["result"]
 
     async def test_ui_webhook_entities_unload_and_reload(self):
@@ -93,7 +114,10 @@ class HomeAssistantTests(unittest.IsolatedAsyncioTestCase):
             state.entity_id for state in entities if state.domain == "binary_sensor"
         )
         self.assertEqual(self.hass.states.get(sensor_id).state, "unavailable")
+        self.assertEqual(self.hass.states.get(sensor_id).name, "Speedport Ringing")
+        self.assertEqual(self.hass.states.get(event_id).name, "Speedport Incoming call")
         app = web.Application()
+        app[KEY_HASS] = self.hass
 
         async def receive(request):
             return await webhook.async_handle_webhook(
@@ -123,6 +147,7 @@ class HomeAssistantTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(response.status, 204)
                 await self.hass.async_block_till_done()
+                self.assertEqual(entry.state, ConfigEntryState.LOADED)
 
             await send("state", True, 0)
             self.assertEqual(self.hass.states.get(sensor_id).state, "off")
@@ -231,6 +256,7 @@ class HomeAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["type"], "create_entry")
         await self.hass.async_block_till_done()
         entry = result["result"]
+        self.assertEqual(entry.state, ConfigEntryState.LOADED)
         self.assertEqual(len(entry.data["relay_token"]), 64)
         self.assertTrue(entry.data["managed"])
         path = pathlib.Path(
@@ -242,12 +268,34 @@ class HomeAssistantTests(unittest.IsolatedAsyncioTestCase):
                 entry.entry_id, ConfigEntryDisabler.USER
             )
         )
+        await self.hass.async_block_till_done()
         self.assertFalse(path.exists())
         self.assertTrue(
             await self.hass.config_entries.async_set_disabled_by(entry.entry_id, None)
         )
         await self.hass.async_block_till_done()
         self.assertTrue(path.exists())
+
+    async def test_complete_english_german_translations_and_local_branding(self):
+        for language, title, name in (
+            ("en", "Your Speedport phone account", "Ringing"),
+            ("de", "Dein Speedport-Telefonkonto", "Klingelt"),
+        ):
+            config = await async_get_translations(
+                self.hass, language, "config", {"speedport_ring"}
+            )
+            entity = await async_get_translations(
+                self.hass, language, "entity", {"speedport_ring"}
+            )
+            self.assertEqual(
+                config["component.speedport_ring.config.step.managed.title"], title
+            )
+            self.assertEqual(
+                entity["component.speedport_ring.entity.binary_sensor.ringing.name"],
+                name,
+            )
+        integration = await loader.async_get_integration(self.hass, "speedport_ring")
+        self.assertTrue(integration.has_branding)
 
 
 if __name__ == "__main__":

@@ -92,9 +92,10 @@ class Registrar(asyncio.DatagramProtocol):
             extra = 'WWW-Authenticate: Digest realm="test", nonce="test-nonce", qop="auth"\r\n'
         else:
             fields = _split_digest_parameters(auth)
-            md5 = lambda value: hashlib.md5(
-                value.encode(), usedforsecurity=False
-            ).hexdigest()
+
+            def md5(value):
+                return hashlib.md5(value.encode(), usedforsecurity=False).hexdigest()
+
             ha1 = md5("test-user:test:test-password")
             ha2 = md5(f"REGISTER:{fields['uri']}")
             expected = md5(

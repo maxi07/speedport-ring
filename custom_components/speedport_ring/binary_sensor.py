@@ -24,8 +24,7 @@ async def async_setup_entry(
 
 class SpeedportRingingSensor(BinarySensorEntity):
     _attr_has_entity_name = True
-    _attr_name = "Klingelt"
-    _attr_icon = "mdi:phone-ring"
+    _attr_translation_key = "ringing"
     _attr_suggested_object_id = "speedport_ring_ringing"
 
     def __init__(

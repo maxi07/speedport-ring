@@ -40,7 +40,12 @@ class SpeedportRingConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, user_input=None):
         return self.async_show_menu(
-            step_id="user", menu_options=["managed", "relay", "direct"]
+            step_id="user", menu_options=["managed", "advanced"]
+        )
+
+    async def async_step_advanced(self, user_input=None):
+        return self.async_show_menu(
+            step_id="advanced", menu_options=["relay", "direct"]
         )
 
     async def async_step_managed(self, user_input=None):
@@ -209,7 +214,9 @@ class SpeedportRingConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 ): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
                 vol.Required(CONF_USERNAME): str,
                 vol.Required(CONF_AUTH_USERNAME): str,
-                vol.Required(CONF_PASSWORD): str,
+                vol.Required(CONF_PASSWORD): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                ),
                 vol.Required(CONF_LISTEN_PORT, default=DEFAULT_LISTEN_PORT): vol.All(
                     vol.Coerce(int), vol.Range(min=1024, max=65535)
                 ),

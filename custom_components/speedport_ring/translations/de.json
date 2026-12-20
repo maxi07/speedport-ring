@@ -1,81 +1,107 @@
 {
+  "title": "Speedport Ring",
   "config": {
     "step": {
       "user": {
-        "title": "Speedport Anrufereignisse",
+        "title": "Willkommen bei Speedport Ring",
+        "description": "Nutze eingehende Telefonanrufe für deine Home-Assistant-Automationen. Ein separater SIP-Sidecar verbindet sich mit deinem Speedport; die Netzwerkkonfiguration von Home Assistant bleibt unverändert.",
         "menu_options": {
-          "managed": "SIP-Sidecar mit Zugangsdaten in Home Assistant (empfohlen)",
-          "relay": "Manuell konfigurierter SIP-Sidecar (bestehende Installation)",
-          "direct": "Direktes SIP (nur bei erreichbarem HA-Netzwerk)"
+          "managed": "Telefonkonto einrichten",
+          "advanced": "Erweiterte Einrichtung"
+        }
+      },
+      "advanced": {
+        "title": "Erweiterte Einrichtung",
+        "description": "Für vorhandene, manuell konfigurierte Sidecars oder Home Assistant mit direktem SIP-Zugriff. Die empfohlene Einrichtung verwaltet die Zugangsdaten in Home Assistant.",
+        "menu_options": {
+          "relay": "Manuell konfigurierten Sidecar verbinden",
+          "direct": "Direkt über SIP verbinden"
         }
       },
       "managed": {
-        "title": "IP-Telefon-Zugangsdaten",
-        "description": "HA verwaltet SIP-Zugangsdaten und internen Token automatisch. Nur den erzeugten Konfigurationsordner read-only in den Host-Netz-Sidecar einbinden. HA muss als UID 0 oder 65532 laufen. Die Anmeldung erfolgt im Sidecar, nicht in HA; Zugangsdaten sind Teil des HA-Backups.",
+        "title": "Dein Speedport-Telefonkonto",
+        "description": "Trage die Zugangsdaten eines eigenen IP-Telefons am Speedport ein. Home Assistant erstellt die geschützte Sidecar-Konfiguration automatisch. Starte anschließend den Sidecar wie in der Installationsanleitung beschrieben. Ein Relais-Token musst du nicht eingeben.",
         "data": {
-          "device_name": "Name in Home Assistant",
-          "registrar": "Registrar (Speedport im lokalen Netz)",
-          "registrar_port": "Registrar-Port",
-          "username": "SIP-Kennung des IP-Telefons",
+          "device_name": "Gerätename",
+          "registrar": "Speedport-Adresse",
+          "registrar_port": "SIP-Serverport",
+          "username": "SIP-Kennung",
           "auth_username": "Authentifizierungsname",
-          "password": "Passwort des IP-Telefons",
-          "listen_port": "Lokaler UDP-Port auf dem Pi"
+          "password": "IP-Telefon-Passwort",
+          "listen_port": "UDP-Port des Sidecars"
+        },
+        "data_description": {
+          "registrar": "Hostname oder lokale IPv4-Adresse des Routers.",
+          "username": "Die vom Router angezeigte IP-Telefon-Kennung, zum Beispiel **71.",
+          "password": "Das Passwort des IP-Telefons, nicht das Router-Passwort oder der Telekom-Login.",
+          "listen_port": "Ein freier UDP-Port auf dem Rechner, auf dem der Sidecar läuft."
         }
       },
       "reconfigure": {
-        "title": "IP-Telefon-Zugangsdaten ändern",
-        "description": "Die Entitäten und der interne Token bleiben erhalten. Alte manuelle Relay-Einträge werden auf HA-Verwaltung umgestellt; danach nur den Sidecar-Mount anpassen. Änderungen starten die SIP-Anmeldung neu und unterbrechen einen laufenden Klingelvorgang.",
+        "title": "Telefonkonto ändern",
+        "description": "Deine Entitäten und der interne Verbindungstoken bleiben erhalten. Speichern startet die SIP-Anmeldung neu; ändere die Daten möglichst, wenn kein Anruf klingelt. Vorhandene manuelle Sidecars benötigen außerdem den Ordner-Mount aus der Installationsanleitung.",
         "data": {
-          "device_name": "Name in Home Assistant",
-          "registrar": "Registrar (Speedport im lokalen Netz)",
-          "registrar_port": "Registrar-Port",
-          "username": "SIP-Kennung des IP-Telefons",
+          "device_name": "Gerätename",
+          "registrar": "Speedport-Adresse",
+          "registrar_port": "SIP-Serverport",
+          "username": "SIP-Kennung",
           "auth_username": "Authentifizierungsname",
-          "password": "Passwort des IP-Telefons",
-          "listen_port": "Lokaler UDP-Port auf dem Pi"
+          "password": "IP-Telefon-Passwort",
+          "listen_port": "UDP-Port des Sidecars"
         }
       },
       "relay": {
-        "title": "SIP-Sidecar verbinden",
-        "description": "Für bestehende manuelle Sidecars das Token aus der lokalen Datei eintragen. Für neue Installationen die automatische HA-Zugangsdatenverwaltung wählen. HTTP oder HTTPS bleibt auf Loopback.",
+        "title": "Vorhandenen Sidecar verbinden",
+        "description": "Trage den Token deines manuell konfigurierten Sidecars ein. Für neue Installationen nutze stattdessen die empfohlene Telefonkonto-Einrichtung.",
         "data": {
-          "device_name": "Name in Home Assistant",
-          "relay_token": "Relais-Token (32–128 ASCII-Buchstaben/Ziffern)"
+          "device_name": "Gerätename",
+          "relay_token": "Vorhandener Sidecar-Token"
         }
       },
       "direct": {
-        "title": "Direkter Speedport-SIP-Zugang",
-        "description": "Ein eigenes IP-Telefon-Konto verwenden. Bei Docker-Bridge stattdessen den Sidecar wählen. Nicht parallel zum Sidecar anmelden.",
+        "title": "Direkte SIP-Verbindung",
+        "description": "Nur verwenden, wenn der Speedport den SIP-Port von Home Assistant direkt erreichen kann. Für Docker-Bridge-Netzwerke ist dieser Modus nicht geeignet. Kein zweiter SIP-Client darf dasselbe Telefonkonto verwenden.",
         "data": {
-          "device_name": "Name in Home Assistant",
-          "registrar": "Registrar (z. B. speedport.ip)",
-          "registrar_port": "Registrar-Port",
-          "username": "SIP-Kennung (z. B. **71 oder **71@speedport.ip)",
+          "device_name": "Gerätename",
+          "registrar": "Speedport-Adresse",
+          "registrar_port": "SIP-Serverport",
+          "username": "SIP-Kennung",
           "auth_username": "Authentifizierungsname",
-          "password": "Passwort des IP-Telefons",
-          "listen_port": "Lokaler UDP-Port"
+          "password": "IP-Telefon-Passwort",
+          "listen_port": "UDP-Port von Home Assistant"
         }
       }
     },
     "error": {
-      "cannot_resolve": "Registrar kann nicht aufgelöst werden",
-      "listen_port_in_use": "Der lokale UDP-Port wird bereits von dieser Integration verwendet",
-      "invalid_token": "Das Token muss 32–128 ASCII-Buchstaben oder Ziffern enthalten",
-      "invalid_sip_config": "SIP-Kennung, Authentifizierungsname, Registrar oder Ports sind ungültig",
-      "unsupported_ha_user": "Für die geschützte Sidecar-Dateifreigabe muss HA als UID 0 oder 65532 laufen",
-      "direct_exists": "Vorhandene direkte SIP-Einträge zuerst entfernen, um eine doppelte Anmeldung zu vermeiden"
+      "cannot_resolve": "Die Speedport-Adresse konnte nicht aufgelöst werden.",
+      "listen_port_in_use": "Ein anderer Speedport-Ring-Eintrag verwendet diesen UDP-Port bereits.",
+      "invalid_token": "Der Token muss aus 32 bis 128 ASCII-Buchstaben oder Ziffern bestehen.",
+      "invalid_sip_config": "Prüfe Speedport-Adresse, SIP-Kennung, Authentifizierungsname, Passwort und Ports.",
+      "unsupported_ha_user": "Die geschützte Dateiübergabe benötigt Home Assistant mit UID 0 oder 65532. Siehe Installationsanleitung.",
+      "direct_exists": "Entferne vorhandene direkte SIP-Einträge vor der Sidecar-Einrichtung, damit das Konto nicht doppelt angemeldet wird."
     },
     "abort": {
-      "already_configured": "Dieses SIP-Konto bzw. dieser Sidecar ist bereits eingerichtet",
-      "reconfigure_direct": "Direkte SIP-Einträge können hier nicht auf einen Sidecar umgestellt werden",
-      "relay_exists": "Ein Sidecar-Eintrag besteht bereits; keine parallele direkte SIP-Anmeldung"
+      "already_configured": "Dieser Sidecar oder dieses Telefonkonto ist bereits eingerichtet.",
+      "reconfigure_direct": "Direkte SIP-Einträge können hier nicht umgestellt werden. Sichere den Eintrag und folge der Sidecar-Migrationsanleitung.",
+      "relay_exists": "Ein Sidecar-Eintrag ist bereits eingerichtet. Melde keinen zusätzlichen direkten SIP-Client an."
     }
   },
   "entity": {
     "event": {
-      "speedport_ring": {
-        "name": "Anruf",
-        "state_attributes": {"event_type": {"state": {"ring": "Klingeln"}}}
+      "call": {
+        "name": "Eingehender Anruf",
+        "state_attributes": {
+          "event_type": {
+            "name": "Ereignistyp",
+            "state": {"ring": "Klingeln"}
+          }
+        }
+      }
+    },
+    "binary_sensor": {
+      "ringing": {
+        "name": "Klingelt",
+        "state": {"off": "Klingelt nicht", "on": "Klingelt"}
       }
     }
   }
