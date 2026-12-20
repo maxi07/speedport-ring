@@ -87,6 +87,18 @@ docker compose logs --tail=80 speedport-ring-sip
 
 Der Prüfaufruf zeigt keine Geheimnisse und registriert noch kein SIP-Telefon. Erwartet: `SIP registration successful`, HA **Klingelt = off**, beim echten Anruf **on** und `ring`, anschließend **off**.
 
+Wenn Docker Compose beim Build `additional privileges requested` meldet, hat Docker Bake den außerhalb des Compose-Verzeichnisses liegenden Quellordner noch nicht freigegeben. Zuerst prüfen, dass nur beim Sidecar `build.context: ../services/speedport-ring-0.4.0` und `image: speedport-ring-sip:0.4.0` gesetzt sind. Dann ausschließlich diesen Quellordner freigeben und das Image lokal laden:
+
+```sh
+docker compose build --print speedport-ring-sip \
+  | docker buildx bake -f - \
+      --allow "fs.read=$HOME/services/speedport-ring-0.4.0" \
+      --load speedport-ring-sip
+docker image inspect speedport-ring-sip:0.4.0 --format '{{.Id}}'
+```
+
+Kein `fs.read=*` oder pauschaler Zugriff auf das Home-Verzeichnis. Solange der Build fehlschlägt, existiert das neue Image nicht; `docker compose run` kann dann einen Pull bzw. erneuten Build versuchen. Erst nach erfolgreichem Image-Build die Prüfung und den Start ausführen.
+
 ### Neue Einrichtung und spätere Änderungen
 
 Für neue Einträge in HA **SIP-Sidecar mit Zugangsdaten in Home Assistant** wählen. Die Eingabe umfasst keine Token-Felder. Danach den erzeugten Ordner wie oben mounten. Im HA-Formular werden die Werte geprüft, nicht die tatsächliche SIP-Anmeldung: erst der Sidecar meldet den Erfolg.
