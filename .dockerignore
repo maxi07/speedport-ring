@@ -1,0 +1,8 @@
+.git
+.github
+tests
+**/__pycache__
+**/*.pyc
+**/*secret*
+.env
+*.log

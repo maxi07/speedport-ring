@@ -1,3 +1,4 @@
 Speedport Anrufereignisse
 Parts adapted from SIP Doorbell, Copyright 2026 CReimer, Apache-2.0.
 Changes: separate speedport_ring integration domain, setup form, one-hour registration interval, refresh from granted expiry, and event entity naming.
+Further changes: standalone host-network SIP sidecar, authenticated local state relay, live ringing sensor, UDP retransmissions and call-end handling.

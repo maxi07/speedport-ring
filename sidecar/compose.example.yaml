@@ -1,0 +1,33 @@
+# Use ONLY this service in ~/berghof-homeassistant/docker-compose.yml.
+# Keep homeassistant, go2rtc and all their settings unchanged.
+services:
+  speedport-ring-sip:
+    build:
+      context: ${SPEEDPORT_SOURCE:-../services/speedport-ring}
+      dockerfile: sidecar/Dockerfile
+    image: speedport-ring-sip:0.5.0
+    container_name: speedport-ring-sip
+    network_mode: host
+    restart: unless-stopped # Use "no" until the first successful live call test.
+    stop_grace_period: 30s
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      SPEEDPORT_MANAGED_CONFIG: /run/speedport_ring/config.json
+    # For HA with HTTPS, add the certificate's DNS name for TLS verification:
+    #   SPEEDPORT_HA_URL: https://127.0.0.1:8123/api/webhook/speedport_ring
+    #   SPEEDPORT_HA_TLS_SERVER_NAME: homeassistant.example.local
+    #   SPEEDPORT_HA_CA_FILE: /run/certs/ha-ca.pem # Only for a private/self-signed CA.
+    volumes:
+      # Created by HA after setup/reconfiguration; no entry ID or token needed.
+      - type: bind
+        source: ./homeassistant_config/speedport_ring_sidecar
+        target: /run/speedport_ring
+        read_only: true
+        bind:
+          create_host_path: false
+      # For a private/self-signed CA, mount only the PUBLIC CA/certificate:
+      # - ./ssl/ha-ca.pem:/run/certs/ha-ca.pem:ro

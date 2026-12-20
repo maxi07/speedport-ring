@@ -1,22 +1,108 @@
 {
+  "title": "Speedport Ring",
   "config": {
     "step": {
       "user": {
-        "title": "Speedport-SIP-Zugang",
-        "description": "Ein eigenes IP-Telefon-Konto im Speedport verwenden. Bei Docker-Bridge-Netzwerk sind eingehende Anrufe möglicherweise nicht erreichbar; Host-Netzwerk bevorzugen.",
+        "title": "Willkommen bei Speedport Ring",
+        "description": "Nutze eingehende Telefonanrufe für deine Home-Assistant-Automationen. Ein separater SIP-Sidecar verbindet sich mit deinem Speedport; die Netzwerkkonfiguration von Home Assistant bleibt unverändert.",
+        "menu_options": {
+          "managed": "Telefonkonto einrichten",
+          "advanced": "Erweiterte Einrichtung"
+        }
+      },
+      "advanced": {
+        "title": "Erweiterte Einrichtung",
+        "description": "Für vorhandene, manuell konfigurierte Sidecars oder Home Assistant mit direktem SIP-Zugriff. Die empfohlene Einrichtung verwaltet die Zugangsdaten in Home Assistant.",
+        "menu_options": {
+          "relay": "Manuell konfigurierten Sidecar verbinden",
+          "direct": "Direkt über SIP verbinden"
+        }
+      },
+      "managed": {
+        "title": "Dein Speedport-Telefonkonto",
+        "description": "Trage die Zugangsdaten eines eigenen IP-Telefons am Speedport ein. Home Assistant erstellt die geschützte Sidecar-Konfiguration automatisch. Starte anschließend den Sidecar wie in der Installationsanleitung beschrieben. Ein Relais-Token musst du nicht eingeben.",
         "data": {
-          "device_name": "Name in Home Assistant",
-          "registrar": "Registrar (z. B. speedport.ip)",
-          "registrar_port": "Registrar-Port",
-          "username": "SIP-Kennung (z. B. **71 oder **71@speedport.ip)",
+          "device_name": "Gerätename",
+          "registrar": "Speedport-Adresse",
+          "registrar_port": "SIP-Serverport",
+          "username": "SIP-Kennung",
           "auth_username": "Authentifizierungsname",
-          "password": "Passwort des IP-Telefons",
-          "listen_port": "Lokaler UDP-Port"
+          "password": "IP-Telefon-Passwort",
+          "listen_port": "UDP-Port des Sidecars"
+        },
+        "data_description": {
+          "registrar": "Hostname oder lokale IPv4-Adresse des Routers.",
+          "username": "Die vom Router angezeigte IP-Telefon-Kennung, zum Beispiel **71.",
+          "password": "Das Passwort des IP-Telefons, nicht das Router-Passwort oder der Telekom-Login.",
+          "listen_port": "Ein freier UDP-Port auf dem Rechner, auf dem der Sidecar läuft."
+        }
+      },
+      "reconfigure": {
+        "title": "Telefonkonto ändern",
+        "description": "Deine Entitäten und der interne Verbindungstoken bleiben erhalten. Speichern startet die SIP-Anmeldung neu; ändere die Daten möglichst, wenn kein Anruf klingelt. Vorhandene manuelle Sidecars benötigen außerdem den Ordner-Mount aus der Installationsanleitung.",
+        "data": {
+          "device_name": "Gerätename",
+          "registrar": "Speedport-Adresse",
+          "registrar_port": "SIP-Serverport",
+          "username": "SIP-Kennung",
+          "auth_username": "Authentifizierungsname",
+          "password": "IP-Telefon-Passwort",
+          "listen_port": "UDP-Port des Sidecars"
+        }
+      },
+      "relay": {
+        "title": "Vorhandenen Sidecar verbinden",
+        "description": "Trage den Token deines manuell konfigurierten Sidecars ein. Für neue Installationen nutze stattdessen die empfohlene Telefonkonto-Einrichtung.",
+        "data": {
+          "device_name": "Gerätename",
+          "relay_token": "Vorhandener Sidecar-Token"
+        }
+      },
+      "direct": {
+        "title": "Direkte SIP-Verbindung",
+        "description": "Nur verwenden, wenn der Speedport den SIP-Port von Home Assistant direkt erreichen kann. Für Docker-Bridge-Netzwerke ist dieser Modus nicht geeignet. Kein zweiter SIP-Client darf dasselbe Telefonkonto verwenden.",
+        "data": {
+          "device_name": "Gerätename",
+          "registrar": "Speedport-Adresse",
+          "registrar_port": "SIP-Serverport",
+          "username": "SIP-Kennung",
+          "auth_username": "Authentifizierungsname",
+          "password": "IP-Telefon-Passwort",
+          "listen_port": "UDP-Port von Home Assistant"
         }
       }
     },
-    "error": {"cannot_resolve": "Registrar kann nicht aufgelöst werden", "listen_port_in_use": "Der lokale UDP-Port wird bereits von diesem Integrations-Typ verwendet"},
-    "abort": {"already_configured": "Dieses SIP-Konto ist bereits eingerichtet"}
+    "error": {
+      "cannot_resolve": "Die Speedport-Adresse konnte nicht aufgelöst werden.",
+      "listen_port_in_use": "Ein anderer Speedport-Ring-Eintrag verwendet diesen UDP-Port bereits.",
+      "invalid_token": "Der Token muss aus 32 bis 128 ASCII-Buchstaben oder Ziffern bestehen.",
+      "invalid_sip_config": "Prüfe Speedport-Adresse, SIP-Kennung, Authentifizierungsname, Passwort und Ports.",
+      "unsupported_ha_user": "Die geschützte Dateiübergabe benötigt Home Assistant mit UID 0 oder 65532. Siehe Installationsanleitung.",
+      "direct_exists": "Entferne vorhandene direkte SIP-Einträge vor der Sidecar-Einrichtung, damit das Konto nicht doppelt angemeldet wird."
+    },
+    "abort": {
+      "already_configured": "Dieser Sidecar oder dieses Telefonkonto ist bereits eingerichtet.",
+      "reconfigure_direct": "Direkte SIP-Einträge können hier nicht umgestellt werden. Sichere den Eintrag und folge der Sidecar-Migrationsanleitung.",
+      "relay_exists": "Ein Sidecar-Eintrag ist bereits eingerichtet. Melde keinen zusätzlichen direkten SIP-Client an."
+    }
   },
-  "entity": {"event": {"speedport_ring": {"name": "Anruf", "state_attributes": {"event_type": {"state": {"ring": "Klingeln"}}}}}}
+  "entity": {
+    "event": {
+      "call": {
+        "name": "Eingehender Anruf",
+        "state_attributes": {
+          "event_type": {
+            "name": "Ereignistyp",
+            "state": {"ring": "Klingeln"}
+          }
+        }
+      }
+    },
+    "binary_sensor": {
+      "ringing": {
+        "name": "Klingelt",
+        "state": {"off": "Klingelt nicht", "on": "Klingelt"}
+      }
+    }
+  }
 }

@@ -1,0 +1,108 @@
+{
+  "title": "Speedport Ring",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Welcome to Speedport Ring",
+        "description": "Use incoming phone calls to trigger your Home Assistant automations. A separate SIP sidecar connects to your Speedport; your Home Assistant network configuration stays unchanged.",
+        "menu_options": {
+          "managed": "Set up phone account",
+          "advanced": "Advanced setup"
+        }
+      },
+      "advanced": {
+        "title": "Advanced setup",
+        "description": "For existing manually configured sidecars or Home Assistant installations with direct SIP access. The recommended setup manages credentials in Home Assistant.",
+        "menu_options": {
+          "relay": "Connect a manually configured sidecar",
+          "direct": "Connect directly using SIP"
+        }
+      },
+      "managed": {
+        "title": "Your Speedport phone account",
+        "description": "Enter the credentials of a dedicated IP phone created on your Speedport. Home Assistant prepares the private sidecar configuration automatically. Then follow the installation guide to start the sidecar. No relay token is needed.",
+        "data": {
+          "device_name": "Device name",
+          "registrar": "Speedport address",
+          "registrar_port": "SIP server port",
+          "username": "SIP identity",
+          "auth_username": "Authentication username",
+          "password": "IP phone password",
+          "listen_port": "Sidecar UDP port"
+        },
+        "data_description": {
+          "registrar": "Router hostname or LAN IPv4 address.",
+          "username": "The IP phone identity shown by the router, for example **71.",
+          "password": "The IP phone password, not your router or Telekom account password.",
+          "listen_port": "An unused UDP port on the machine running the sidecar."
+        }
+      },
+      "reconfigure": {
+        "title": "Update phone account",
+        "description": "Your entities and internal connection token stay unchanged. Saving restarts SIP registration; make changes when no call is ringing. Existing manual sidecars also need the managed directory mount from the installation guide.",
+        "data": {
+          "device_name": "Device name",
+          "registrar": "Speedport address",
+          "registrar_port": "SIP server port",
+          "username": "SIP identity",
+          "auth_username": "Authentication username",
+          "password": "IP phone password",
+          "listen_port": "Sidecar UDP port"
+        }
+      },
+      "relay": {
+        "title": "Connect an existing sidecar",
+        "description": "Enter the token from your manually configured sidecar. For a new installation, choose the recommended phone account setup instead.",
+        "data": {
+          "device_name": "Device name",
+          "relay_token": "Existing sidecar token"
+        }
+      },
+      "direct": {
+        "title": "Direct SIP connection",
+        "description": "Only use this if the Speedport can reach Home Assistant's own SIP socket. This is not suitable for Docker bridge networking. Do not run another SIP client with the same phone account.",
+        "data": {
+          "device_name": "Device name",
+          "registrar": "Speedport address",
+          "registrar_port": "SIP server port",
+          "username": "SIP identity",
+          "auth_username": "Authentication username",
+          "password": "IP phone password",
+          "listen_port": "Home Assistant UDP port"
+        }
+      }
+    },
+    "error": {
+      "cannot_resolve": "The Speedport address could not be resolved.",
+      "listen_port_in_use": "Another Speedport Ring entry already uses this UDP port.",
+      "invalid_token": "Use a token containing 32 to 128 ASCII letters or digits.",
+      "invalid_sip_config": "Check the Speedport address, SIP identity, authentication username, password and ports.",
+      "unsupported_ha_user": "The managed file handoff requires Home Assistant to run as UID 0 or 65532. See the installation guide.",
+      "direct_exists": "Remove existing direct SIP entries before setting up the sidecar to avoid registering the same account twice."
+    },
+    "abort": {
+      "already_configured": "This sidecar or phone account is already configured.",
+      "reconfigure_direct": "Direct SIP entries cannot be converted here. Back up the entry and follow the sidecar migration guide.",
+      "relay_exists": "A sidecar entry is already configured. Do not register another direct SIP client."
+    }
+  },
+  "entity": {
+    "event": {
+      "call": {
+        "name": "Incoming call",
+        "state_attributes": {
+          "event_type": {
+            "name": "Event type",
+            "state": {"ring": "Ringing"}
+          }
+        }
+      }
+    },
+    "binary_sensor": {
+      "ringing": {
+        "name": "Ringing",
+        "state": {"off": "Not ringing", "on": "Ringing"}
+      }
+    }
+  }
+}
