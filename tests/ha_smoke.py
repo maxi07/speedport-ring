@@ -164,6 +164,13 @@ class HomeAssistantTests(unittest.IsolatedAsyncioTestCase):
             "auth_username": "test",
             "password": "test-password",
         }
+        legacy = pathlib.Path(
+            self.hass.config.path("speedport_ring_sidecar", entry.entry_id)
+        )
+        legacy.mkdir(parents=True)
+        (legacy / "config.json").write_text(
+            json.dumps({"token": TOKEN, "sip": credentials})
+        )
         for password in ("test-password", "new-password"):
             flow = await self.hass.config_entries.flow.async_init(
                 "speedport_ring",
@@ -185,13 +192,12 @@ class HomeAssistantTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(entry.data["relay_token"], TOKEN)
             self.assertTrue(entry.data["managed"])
             path = pathlib.Path(
-                self.hass.config.path(
-                    "speedport_ring_sidecar", entry.entry_id, "config.json"
-                )
+                self.hass.config.path("speedport_ring_sidecar", "config.json")
             )
             data = json.loads(path.read_text())
             self.assertEqual(data["sip"]["password"], password)
             self.assertEqual(data["token"], TOKEN)
+            self.assertFalse((legacy / "config.json").exists())
             self.assertEqual(
                 {
                     state.entity_id
@@ -228,9 +234,7 @@ class HomeAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(entry.data["relay_token"]), 64)
         self.assertTrue(entry.data["managed"])
         path = pathlib.Path(
-            self.hass.config.path(
-                "speedport_ring_sidecar", entry.entry_id, "config.json"
-            )
+            self.hass.config.path("speedport_ring_sidecar", "config.json")
         )
         self.assertTrue(path.exists())
         self.assertTrue(

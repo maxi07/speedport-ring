@@ -3,9 +3,9 @@
 services:
   speedport-ring-sip:
     build:
-      context: ../services/speedport-ring-0.4.0
+      context: ${SPEEDPORT_SOURCE:-../services/speedport-ring-0.4.1}
       dockerfile: sidecar/Dockerfile
-    image: speedport-ring-sip:0.4.0
+    image: speedport-ring-sip:0.4.1
     container_name: speedport-ring-sip
     network_mode: host
     restart: unless-stopped # Use "no" until the first successful live call test.
@@ -22,10 +22,9 @@ services:
     #   SPEEDPORT_HA_TLS_SERVER_NAME: homeassistant.example.local
     #   SPEEDPORT_HA_CA_FILE: /run/certs/ha-ca.pem # Only for a private/self-signed CA.
     volumes:
-      # Replace ENTRY_ID with the existing HA entry ID. This directory must
-      # already exist (created by HA after setup/reconfiguration).
+      # Created by HA after setup/reconfiguration; no entry ID or token needed.
       - type: bind
-        source: ./homeassistant_config/speedport_ring_sidecar/ENTRY_ID
+        source: ./homeassistant_config/speedport_ring_sidecar
         target: /run/speedport_ring
         read_only: true
         bind:

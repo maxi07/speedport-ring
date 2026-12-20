@@ -27,8 +27,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if entry.data.get(CONF_MANAGED):
             await hass.async_add_executor_job(
                 provision,
-                hass.config.path(MANAGED_DIRECTORY, entry.entry_id),
+                hass.config.path(MANAGED_DIRECTORY),
                 entry.data,
+            )
+            # Retire the entry-specific file used by 0.4.0 after the new file exists.
+            await hass.async_add_executor_job(
+                remove_configuration,
+                hass.config.path(MANAGED_DIRECTORY, entry.entry_id),
             )
         await client.async_start()
     except OSError as err:
@@ -57,5 +62,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if entry.data.get(CONF_MANAGED):
         await hass.async_add_executor_job(
-            remove_configuration, hass.config.path(MANAGED_DIRECTORY, entry.entry_id)
+            remove_configuration, hass.config.path(MANAGED_DIRECTORY)
         )
